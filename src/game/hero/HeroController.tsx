@@ -1,15 +1,15 @@
 import { useEffect, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { CASTLES, INTERACT_RADIUS } from '../../config/worldConfig.ts'
-import { useGameStore } from '../../store/gameStore.ts'
+import { INTERACT_RADIUS, PLACES } from '../../config/worldConfig.ts'
+import { canRide, useGameStore } from '../../store/gameStore.ts'
 import type { HeroAnim } from '../../types/game.ts'
 import { audio } from '../audio/AudioManager.ts'
-import { cancelRoute, closeCastle, openCastle } from '../commands.ts'
-import { clamp } from '../math.ts'
+import { cancelRoute, closeCastle, closeFinale, nearestPlace, openCastle } from '../commands.ts'
+import { rideIntro } from '../intro.ts'
 import { motion } from '../motion.ts'
-import { isWalkable } from '../navigation/RoadGraph.ts'
 import { distanceToRiver, lakeFactor } from '../navigation/waterMath.ts'
 import { surfaceY } from '../world/height.ts'
+import { coast, followRoute, rideWithKeys } from './steering.ts'
 
 const keys = { forward: false, back: false, left: false, right: false }
 
@@ -21,160 +21,117 @@ export function HeroController() {
     const up = (event: KeyboardEvent) => setKey(event, false)
     window.addEventListener('keydown', down)
     window.addEventListener('keyup', up)
+    window.addEventListener('blur', releaseKeys)
     return () => {
       window.removeEventListener('keydown', down)
       window.removeEventListener('keyup', up)
-      keys.forward = false
-      keys.back = false
-      keys.left = false
-      keys.right = false
+      window.removeEventListener('blur', releaseKeys)
+      releaseKeys()
     }
   }, [])
 
   useFrame((_, delta) => {
     const step = Math.min(delta, 0.05)
     const state = useGameStore.getState()
+    const active = canRide(state)
     audio.tick(step)
 
-    if (state.phase !== 'playing' || state.openCastleId) {
-      motion.speed = Math.max(0, motion.speed - 16 * step)
-      motion.anim = 'idle'
-      motion.y = surfaceY(motion.x, motion.z)
-      audio.updateHoof(0, step)
-      rememberHero(syncTimer, step)
-      return
+    const filming = state.phase === 'intro'
+    if (active) ride(step)
+    else if (filming) rideIntro()
+    else {
+      motion.speed = Math.max(0, motion.speed - 12 * step)
+      motion.turn = 0
+      motion.riding = false
     }
 
-    const keyboard = keys.forward || keys.back || keys.left || keys.right
-    if (keyboard) cancelRoute()
-    if (keys.left) motion.yaw -= 2.15 * step
-    if (keys.right) motion.yaw += 2.15 * step
-
-    if (keyboard) rideWithKeys(step)
-    else if (motion.path.length > 0) followPath(step)
-    else motion.speed = Math.max(0, motion.speed - 11 * step)
-
-    motion.anim = chooseAnim(keyboard)
-    motion.gait += step * (motion.speed > 0.25 ? motion.speed * 1.15 : 1.05)
-    motion.y = surfaceY(motion.x, motion.z)
-    updateNearby()
-    audio.waterAmount = distanceToRiver(motion.x, motion.z) < 12 || lakeFactor(motion.x, motion.z) > 0 ? 1 : 0
-    audio.updateHoof(motion.speed, step)
+    motion.anim = active || filming ? chooseAnim() : 'idle'
+    const ground = surfaceY(motion.x, motion.z)
+    // Мелкие неровности сглаживаются, как это делают ноги коня.
+    motion.y += (ground - motion.y) * (Math.abs(ground - motion.y) > 2 ? 1 : 1 - Math.exp(-16 * step))
+    if (active) {
+      updateNearby()
+      audio.waterAmount = distanceToRiver(motion.x, motion.z) < 12 || lakeFactor(motion.x, motion.z) > 0 ? 1 : 0
+    }
+    audio.updateHoof(active || filming ? motion.speed : 0, step)
     rememberHero(syncTimer, step)
   })
 
   return null
 }
 
+function ride(step: number) {
+  const keyboard = keys.forward || keys.back || keys.left || keys.right
+  if (keyboard) {
+    cancelRoute()
+    rideWithKeys(keys, step)
+  } else if (motion.path.length > 0) {
+    if (followRoute(step)) finishRoute()
+  } else {
+    coast(step)
+  }
+  motion.riding = keyboard || motion.path.length > 0
+}
+
+function releaseKeys() {
+  keys.forward = false
+  keys.back = false
+  keys.left = false
+  keys.right = false
+}
+
 function setKey(event: KeyboardEvent, pressed: boolean) {
-  const tag = (event.target as HTMLElement | null)?.tagName
-  if (tag === 'INPUT' || tag === 'TEXTAREA') return
+  const target = event.target as HTMLElement | null
+  if (target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA') return
+  if (pressed && useGameStore.getState().view !== 'game') return
   if (event.code === 'ArrowUp' || event.code === 'KeyW') keys.forward = pressed
   if (event.code === 'ArrowDown' || event.code === 'KeyS') keys.back = pressed
   if (event.code === 'ArrowLeft' || event.code === 'KeyA') keys.left = pressed
   if (event.code === 'ArrowRight' || event.code === 'KeyD') keys.right = pressed
-  if (event.code.startsWith('Arrow') || event.code === 'Space') event.preventDefault()
+  if (event.code.startsWith('Arrow') && canRide(useGameStore.getState())) event.preventDefault()
   if (!pressed || event.repeat) return
-  if (event.code === 'Escape') closeCastle()
-  if (event.code === 'Enter') {
+  if (event.code === 'Escape') {
+    // Последнее окно само открывает финал, поэтому одно нажатие закрывает что-то одно.
+    if (useGameStore.getState().finale) closeFinale()
+    else closeCastle()
+  }
+  if (event.code === 'Enter' && target?.tagName !== 'BUTTON' && target?.tagName !== 'A') {
     const store = useGameStore.getState()
-    if (store.nearbyCastleId && !store.openCastleId) openCastle(store.nearbyCastleId)
+    if (store.nearbyCastleId && canRide(store)) openCastle(store.nearbyCastleId)
   }
 }
 
-function rideWithKeys(step: number) {
-  let throttle = 0
-  if (keys.forward) throttle += 1
-  if (keys.back) throttle -= 1
-  const desired = throttle > 0 ? 8.2 : throttle < 0 ? 3.1 : 0
-  approachSpeed(desired, step)
-  if (throttle !== 0) stepHero(throttle < 0 ? -1 : 1, step)
+function finishRoute() {
+  const goal = motion.dest
+  motion.speed = 0
+  motion.turn = 0
+  cancelRoute()
+  audio.play('arrive')
+  const place = goal && PLACES.find((item) => Math.hypot(goal.x - item.approach.x, goal.z - item.approach.z) < 0.6)
+  if (place) openCastle(place.id)
 }
 
-function followPath(step: number) {
-  const path = motion.path
-  let index = motion.pathIndex
-  while (index < path.length - 1 && Math.hypot(path[index].x - motion.x, path[index].z - motion.z) < 0.95) {
-    index += 1
+function chooseAnim(): HeroAnim {
+  if (motion.speed < 0.3) {
+    if (Math.abs(motion.turn) > 0.5) return 'turn'
+    return motion.speed > 0.05 ? 'stop' : 'idle'
   }
-  motion.pathIndex = index
-  const target = path[Math.min(index, path.length - 1)]
-  const dx = target.x - motion.x
-  const dz = target.z - motion.z
-  const desiredYaw = Math.atan2(dx, -dz)
-  let diff = desiredYaw - motion.yaw
-  while (diff > Math.PI) diff -= Math.PI * 2
-  while (diff < -Math.PI) diff += Math.PI * 2
-  const maxTurn = 2.6 * step
-  motion.yaw += clamp(diff, -maxTurn, maxTurn)
-
-  const distance = Math.hypot(dx, dz)
-  const align = 1 - Math.min(1, Math.abs(diff) / 0.65)
-  const ending = index >= path.length - 1
-  const slow = ending && distance < 2.4 ? distance / 2.4 : 1
-  approachSpeed(8.2 * align * slow, step)
-  stepHero(1, step)
-
-  if (ending && distance < 1.15) {
-    motion.path = []
-    motion.pathIndex = 0
-    motion.dest = null
-    motion.speed = 0
-    useGameStore.getState().setRoute([], null)
-    audio.play('arrive')
-  }
-}
-
-function approachSpeed(desired: number, step: number) {
-  const delta = desired - motion.speed
-  const limit = Math.abs(delta) > 0 ? (delta > 0 ? 7 : 12) * step : 0
-  motion.speed += clamp(delta, -limit, limit)
-  if (motion.speed < 0.02) motion.speed = 0
-}
-
-function stepHero(sign: number, step: number) {
-  const distance = motion.speed * step * sign
-  const nx = motion.x + Math.sin(motion.yaw) * distance
-  const nz = motion.z - Math.cos(motion.yaw) * distance
-  if (isWalkable(nx, nz)) {
-    motion.x = nx
-    motion.z = nz
-    return
-  }
-  if (isWalkable(nx, motion.z)) motion.x = nx
-  else if (isWalkable(motion.x, nz)) motion.z = nz
-  else motion.speed *= 0.55
-}
-
-function chooseAnim(keyboard: boolean): HeroAnim {
-  const turning = keys.left || keys.right
-  if (turning && motion.speed < 1.1) return 'turn'
-  if (motion.speed < 0.3) return motion.speed > 0.05 || keyboard ? 'stop' : 'idle'
-  if (motion.speed < 3.3) return 'walk'
-  if (motion.speed < 6) return 'trot'
+  if (motion.speed < 2.6) return 'walk'
+  if (motion.speed < 5.2) return 'trot'
   return 'gallop'
 }
 
 function updateNearby() {
-  let best: string | null = null
-  let bestDistance = INTERACT_RADIUS
-  for (const castle of CASTLES) {
-    const distance = Math.hypot(motion.x - castle.approach.x, motion.z - castle.approach.z)
-    if (distance < bestDistance) {
-      bestDistance = distance
-      best = castle.id
-    }
-  }
-  useGameStore.getState().setNearbyCastle(best)
-  if (best && best !== arrivedCastle) {
-    arrivedCastle = best
-    openCastle(best)
+  const best = nearestPlace()
+  useGameStore.getState().setNearbyCastle(best?.place.id ?? null)
+  if (!best) {
+    motion.greeted = null
     return
   }
-  if (!best) arrivedCastle = null
+  // На маршруте окно открывает finishRoute, здесь только ручная езда: подъехал и остановился.
+  if (best.place.id === motion.greeted || motion.path.length > 0 || motion.speed > 0.4 || best.distance > INTERACT_RADIUS * 0.6) return
+  openCastle(best.place.id)
 }
-
-let arrivedCastle: string | null = null
 
 function rememberHero(timer: { current: number }, step: number) {
   timer.current += step

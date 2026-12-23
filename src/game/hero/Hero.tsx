@@ -11,42 +11,7 @@ const cape = mat('#7d1f2d', 0.7)
 const gold = mat('#d4b15a', 0.4, 0.45)
 const steel = mat('#8d97a3', 0.35, 0.5)
 
-/**
- * Временная модель всадника.
- * Свою модель можно подключить в config/assets.ts через heroModel.
- * Игровая логика от модели не зависит.
- */
-export function MountedRider() {
-  return (
-    <group scale={2}>
-      <mesh position={[0, 0.14, 0]} material={armor} castShadow>
-        <boxGeometry args={[0.38, 0.14, 0.26]} />
-      </mesh>
-      <mesh position={[-0.18, -0.02, 0.08]} rotation={[0.7, 0.1, 0.2]} material={armor} castShadow>
-        <boxGeometry args={[0.12, 0.32, 0.12]} />
-      </mesh>
-      <mesh position={[0.18, -0.02, 0.08]} rotation={[0.7, -0.1, -0.2]} material={armor} castShadow>
-        <boxGeometry args={[0.12, 0.32, 0.12]} />
-      </mesh>
-      <mesh position={[0, 0.4, 0.02]} material={armor} castShadow>
-        <boxGeometry args={[0.32, 0.36, 0.2]} />
-      </mesh>
-      <mesh position={[0, 0.68, 0.05]} material={steel} castShadow>
-        <sphereGeometry args={[0.12, 8, 6]} />
-      </mesh>
-      <mesh position={[0, 0.8, 0.05]} material={gold}>
-        <coneGeometry args={[0.055, 0.14, 5]} />
-      </mesh>
-      <mesh position={[0, 0.36, -0.12]} rotation={[0.35, 0, 0]} material={cape} castShadow>
-        <boxGeometry args={[0.3, 0.42, 0.035]} />
-      </mesh>
-      <mesh position={[0.2, 0.32, 0.14]} rotation={[0.55, 0, -0.15]} material={steel} castShadow>
-        <boxGeometry args={[0.035, 0.46, 0.035]} />
-      </mesh>
-    </group>
-  )
-}
-
+/** Простая фигура всадника на время загрузки и на случай, если модель не открылась. */
 export function ProceduralHero() {
   const root = useRef<Group>(null)
   const body = useRef<Group>(null)
@@ -58,7 +23,10 @@ export function ProceduralHero() {
   const backLeft = useRef<Group>(null)
   const backRight = useRef<Group>(null)
 
-  useFrame((state) => {
+  const gait = useRef(0)
+
+  useFrame((state, delta) => {
+    gait.current += delta * (motion.speed > 0.25 ? motion.speed * 1.15 : 1.05)
     const rootGroup = root.current
     const bodyGroup = body.current
     if (!rootGroup || !bodyGroup) return
@@ -69,13 +37,13 @@ export function ProceduralHero() {
     const gallop = motion.anim === 'gallop'
     const moving = motion.speed > 0.35
     const amp = gallop ? 0.9 : motion.anim === 'trot' ? 0.55 : moving ? 0.35 : 0.08
-    const bob = Math.abs(Math.sin(motion.gait)) * (gallop ? 0.07 : moving ? 0.03 : 0.015)
+    const bob = Math.abs(Math.sin(gait.current)) * (gallop ? 0.07 : moving ? 0.03 : 0.015)
     bodyGroup.position.y = bob
     bodyGroup.rotation.z = Math.sin(state.clock.elapsedTime * 1.4) * 0.03
 
     const swing = (ref: { current: Group | null }, offset: number) => {
       if (!ref.current) return
-      ref.current.rotation.x = Math.sin(motion.gait + offset) * amp
+      ref.current.rotation.x = Math.sin(gait.current + offset) * amp
     }
     if (gallop) {
       swing(frontLeft, 0)

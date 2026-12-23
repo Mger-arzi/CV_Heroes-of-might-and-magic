@@ -1,4 +1,7 @@
 import { Component, type ReactNode } from 'react'
+import { useI18n } from '../i18n/useI18n.ts'
+import { LanguageCorner } from '../ui/LanguageSwitch.tsx'
+import { showResume } from './route.ts'
 
 interface BoundaryState {
   message: string | null
@@ -17,13 +20,22 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, BoundarySt
 
   render() {
     if (!this.state.message) return this.props.children
-    return (
-      <div className="loading">
-        <div className="loading-card">
-          <h1>The kingdom could not be loaded</h1>
-          <p>WebGL failed to start. Try a current desktop browser such as Chrome, Edge or Firefox.</p>
-        </div>
-      </div>
-    )
+    return <LoadError />
   }
+}
+
+function LoadError() {
+  const { t } = useI18n()
+  return (
+    <div className="loading">
+      <LanguageCorner />
+      <div className="loading-card frame">
+        <h1>{t.error.title}</h1>
+        <p>{t.error.body}</p>
+        <button type="button" className="game-btn gold" onClick={showResume}>
+          {t.loading.resume}
+        </button>
+      </div>
+    </div>
+  )
 }

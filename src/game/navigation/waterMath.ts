@@ -1,6 +1,5 @@
 import { LAKES, RIVER, RIVER_HALF } from '../../config/worldConfig.ts'
 import type { Point } from '../../types/game.ts'
-import { dist2 } from '../math.ts'
 
 export function distanceToPolyline(x: number, z: number, points: Point[]): number {
   let best = Infinity
@@ -11,11 +10,12 @@ export function distanceToPolyline(x: number, z: number, points: Point[]): numbe
     const abz = b.z - a.z
     const ab2 = abx * abx + abz * abz
     const t = ab2 === 0 ? 0 : Math.max(0, Math.min(1, ((x - a.x) * abx + (z - a.z) * abz) / ab2))
-    const qx = a.x + abx * t
-    const qz = a.z + abz * t
-    best = Math.min(best, dist2(x, z, qx, qz))
+    const dx = x - a.x - abx * t
+    const dz = z - a.z - abz * t
+    const squared = dx * dx + dz * dz
+    if (squared < best) best = squared
   }
-  return best
+  return Math.sqrt(best)
 }
 
 export function lakeFactor(x: number, z: number): number {
@@ -31,6 +31,16 @@ export function lakeFactor(x: number, z: number): number {
 
 export function distanceToRiver(x: number, z: number): number {
   return distanceToPolyline(x, z, RIVER)
+}
+
+/** Расстояние до кромки воды. Меньше нуля — точка в воде. */
+export function waterDistance(x: number, z: number): number {
+  let best = distanceToRiver(x, z) - RIVER_HALF
+  for (const lake of LAKES) {
+    const reach = Math.hypot((x - lake.x) / lake.rx, (z - lake.z) / lake.rz)
+    best = Math.min(best, (reach - 1) * Math.min(lake.rx, lake.rz))
+  }
+  return best
 }
 
 export function isWater(x: number, z: number): boolean {

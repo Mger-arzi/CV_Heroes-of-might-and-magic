@@ -1,13 +1,13 @@
-import { useMemo, useRef, useState } from 'react'
+import { useMemo, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
-import { Html } from '@react-three/drei'
 import { MeshBasicMaterial, type Mesh } from 'three'
 import { CASTLES, INTERACT_RADIUS } from '../../config/worldConfig.ts'
 import type { CastleConfig } from '../../types/game.ts'
-import { commandMoveTo, openCastle } from '../commands.ts'
+import { visitPlace } from '../commands.ts'
 import { motion } from '../motion.ts'
 import { useGameStore } from '../../store/gameStore.ts'
 import { surfaceY } from '../world/height.ts'
+import { MapLabel } from '../../ui/MapLabel.tsx'
 import { GlbCastle } from './GlbCastle.tsx'
 
 const BASE_WIDTH = 11
@@ -24,8 +24,6 @@ export function Castles() {
 }
 
 function Castle({ castle }: { castle: CastleConfig }) {
-  const [showLabel, setShowLabel] = useState(false)
-  const [near, setNear] = useState(false)
   const hover = useRef(false)
   const ring = useRef<Mesh>(null)
   const gl = useThree((state) => state.gl)
@@ -41,8 +39,6 @@ function Castle({ castle }: { castle: CastleConfig }) {
     const distance = Math.hypot(motion.x - castle.approach.x, motion.z - castle.approach.z)
     const isNear = distance <= INTERACT_RADIUS
     const visible = isNear || hover.current
-    if (isNear !== near) setNear(isNear)
-    if (visible !== showLabel) setShowLabel(visible)
     if (ring.current) {
       ring.current.material = ringMaterial
       ringMaterial.opacity = visible ? 0.55 + Math.sin(state.clock.elapsedTime * 3) * 0.2 : 0
@@ -56,11 +52,11 @@ function Castle({ castle }: { castle: CastleConfig }) {
         rotation={[0, yaw, 0]}
         onClick={(event) => {
           event.stopPropagation()
-          const state = useGameStore.getState()
-          if (state.phase !== 'playing' || state.openCastleId) return
-          const distance = Math.hypot(motion.x - castle.approach.x, motion.z - castle.approach.z)
-          if (distance <= INTERACT_RADIUS) openCastle(castle.id)
-          else commandMoveTo(castle.approach.x, castle.approach.z)
+          if (motion.suppressClick) {
+            motion.suppressClick = false
+            return
+          }
+          visitPlace(castle)
         }}
         onPointerOver={(event) => {
           event.stopPropagation()
@@ -77,30 +73,15 @@ function Castle({ castle }: { castle: CastleConfig }) {
         }}
       >
         <GlbCastle style={castle.style} width={castle.size} />
-        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.05, 0]} raycast={() => null}>
-          <circleGeometry args={[6.6 * fit, 32]} />
-          <meshBasicMaterial color="#6d7278" transparent opacity={0.5} depthWrite={false} />
-        </mesh>
-        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.07, 0]} raycast={() => null}>
-          <ringGeometry args={[6.6 * fit, 7.6 * fit, 40]} />
-          <meshBasicMaterial color="#aeb4ba" transparent opacity={0.95} depthWrite={false} />
-        </mesh>
         <mesh position={[0, 5.5 * fit, 0]}>
           <cylinderGeometry args={[5.4 * fit, 5.4 * fit, 12 * fit, 8]} />
           <meshBasicMaterial transparent opacity={0} depthWrite={false} />
         </mesh>
-        {showLabel && (
-          <Html position={[0, LABEL_Y * fit, 0]} center distanceFactor={30} style={{ pointerEvents: 'none' }}>
-            <div className="castle-label">
-              <strong>{castle.title}</strong>
-              {near && <span>The gates are open</span>}
-            </div>
-          </Html>
-        )}
+        <MapLabel place={castle} height={LABEL_Y * fit} />
       </group>
       <mesh
         ref={ring}
-        position={[castle.approach.x, surfaceY(castle.approach.x, castle.approach.z) + 0.08, castle.approach.z]}
+        position={[castle.approach.x, surfaceY(castle.approach.x, castle.approach.z) + 0.12, castle.approach.z]}
         rotation={[-Math.PI / 2, 0, 0]}
         material={ringMaterial}
         raycast={() => null}

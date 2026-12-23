@@ -13,7 +13,30 @@ body {
   font-family: Georgia, 'Palatino Linotype', Palatino, serif;
 }
 
+[hidden] {
+  display: none !important;
+}
+
+.view {
+  height: 100%;
+}
+
+/* Жесты достаются карте, а не прокрутке страницы. */
+.game-root canvas {
+  touch-action: none;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 button,
+select,
 input {
   font: inherit;
 }

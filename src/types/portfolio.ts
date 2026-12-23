@@ -1,31 +1,41 @@
+import type { L10n } from '../i18n/l10n.ts'
+
 export interface Profile {
-  name: string
-  role: string
-  description: string
+  name: L10n
+  role: L10n
+  description: L10n
   stack: string[]
 }
 
 export interface ProjectItem {
   id: string
+  /** Название проекта остаётся как есть: это имя, а не фраза интерфейса. */
   title: string
-  description: string
+  description: L10n
   technologies: string[]
   /** Оставьте пустым, пока нет настоящей ссылки. */
   url: string
+  /** Необязательные поля. Заполненные появятся в окне замка и в резюме. */
+  repo?: string
+  /** Снимок экрана из папки public, например '/projects/crm.webp'. */
+  image?: string
+  task?: L10n
+  solution?: L10n
+  result?: L10n
 }
 
 export interface ExperienceItem {
   id: string
-  company: string
-  role: string
-  period: string
-  description: string
-  achievements: string[]
+  company: L10n
+  role: L10n
+  period: L10n
+  description: L10n
+  achievements: L10n[]
 }
 
 export interface SkillGroup {
   id: string
-  title: string
+  title: L10n
   items: string[]
 }
 
@@ -38,10 +48,11 @@ export interface Contacts {
 }
 
 export interface SiteCopy {
-  title: string
-  slogan: string
-  loadingText: string
-  heroName: string
+  title: L10n
+  slogan: L10n
+  loadingText: L10n
+  heroName: L10n
+  meta: L10n
 }
 
 export interface PortfolioData {

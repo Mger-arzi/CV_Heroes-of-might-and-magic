@@ -1,14 +1,13 @@
 /**
- * Пути к необязательным файлам.
- * Пустая строка = использовать встроенную заглушку и не запрашивать файл.
- * Музыка: public/audio/geroi-3-main-menu.mp3
- * Шаги: public/audio/hooves.mp3 — играет, пока всадник едет.
- * Конь: public/models/horse.glb — Quaternius, CC0. Всадник: public/models/adventurer.glb.
- * Свою модель можно подставить в heroModel.
+ * Пути к файлам. Пустая строка у коня или рыцаря = встроенная простая фигура.
+ * Источники и лицензии моделей: public/models/README.txt
  */
 export const assetFiles = {
-  heroModel: '/models/horse.glb',
-  heroScale: 1,
+  horseModel: '/models/horse.glb',
+  knightModel: '/models/knight.glb',
+  heroScale: 1.25,
+  /** Мельница, дома, деревья, скалы и мелочи. */
+  kit: '/models/medieval-kit.glb',
   music: '/audio/geroi-3-main-menu.mp3',
   hooves: '/audio/hooves.mp3',
 }

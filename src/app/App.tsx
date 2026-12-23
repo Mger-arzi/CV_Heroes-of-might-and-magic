@@ -1,19 +1,36 @@
-import { useEffect, useState } from 'react'
-import { GameCanvas } from '../game/GameCanvas.tsx'
-import { closeCastle } from '../game/commands.ts'
+import { lazy, Suspense, useEffect, useState } from 'react'
+import { portfolioData } from '../config/portfolioData.ts'
 import { timeFromClock } from '../game/lighting/timeOfDay.ts'
+import { useI18n } from '../i18n/useI18n.ts'
 import { useGameStore } from '../store/gameStore.ts'
-import { GameHUD } from '../ui/GameHUD.tsx'
-import { LoadingScreen } from '../ui/LoadingScreen.tsx'
-import { PortfolioModal } from '../ui/modals/PortfolioModal.tsx'
+import { LanguageCorner } from '../ui/LanguageSwitch.tsx'
+import { isTouch } from '../ui/media.ts'
+import { LoadingBar, StartCard } from '../ui/StartCard.tsx'
 import { ErrorBoundary } from './ErrorBoundary.tsx'
+import { RESUME_HASH, showResume } from './route.ts'
+
+/** Трёхмерный мир грузится отдельно: резюме открывается сразу и без него. */
+const Game = lazy(() => import('./Game.tsx').then((module) => ({ default: module.Game })))
+const ResumePage = lazy(() => import('../ui/resume/ResumePage.tsx').then((module) => ({ default: module.ResumePage })))
+
+const smallTouch = isTouch && window.matchMedia('(max-width: 1024px)').matches
 
 export function App() {
-  const phase = useGameStore((state) => state.phase)
-  const openCastleId = useGameStore((state) => state.openCastleId)
-  const phone = usePhone()
-  const [playOnPhone, setPlayOnPhone] = useState(false)
+  const view = useGameStore((state) => state.view)
+  const { language } = useI18n()
   const webgl = useState(hasWebGL)[0]
+  // Мир монтируется при первом входе и остаётся в памяти, пока гость читает резюме.
+  const [entered, setEntered] = useState(!smallTouch)
+  const [gameSeen, setGameSeen] = useState(view === 'game')
+  if (view === 'game' && !gameSeen) setGameSeen(true)
+
+  useEffect(() => {
+    document.documentElement.lang = language
+    const { site, profile } = portfolioData
+    // На странице резюме заголовок вкладки становится именем файла PDF.
+    document.title = view === 'resume' ? `${profile.name[language]} — ${profile.role[language]}` : site.title[language]
+    document.querySelector('meta[name="description"]')?.setAttribute('content', portfolioData.site.meta[language])
+  }, [language, view])
 
   useEffect(() => {
     const apply = () => {
@@ -24,59 +41,96 @@ export function App() {
     return () => window.clearInterval(timer)
   }, [])
 
-  if (phone && !playOnPhone) {
-    return (
-      <div className="loading">
-        <div className="loading-card">
-          <h1>Kingdom of Code</h1>
-          <p>The rideable world is made for a computer. On a phone the controls and the picture are limited.</p>
-          <button type="button" className="game-btn gold" onClick={() => setPlayOnPhone(true)}>
-            Open anyway
-          </button>
-        </div>
-      </div>
-    )
-  }
-
-  if (!webgl) {
-    return (
-      <div className="loading">
-        <div className="loading-card">
-          <h1>WebGL is unavailable</h1>
-          <p>This browser cannot draw the 3D kingdom. Open the page in Chrome, Edge or Firefox.</p>
-        </div>
-      </div>
-    )
-  }
+  useEffect(() => {
+    const read = () => useGameStore.getState().setView(window.location.hash === RESUME_HASH ? 'resume' : 'game')
+    window.addEventListener('hashchange', read)
+    window.addEventListener('popstate', read)
+    return () => {
+      window.removeEventListener('hashchange', read)
+      window.removeEventListener('popstate', read)
+    }
+  }, [])
 
   return (
-    <ErrorBoundary>
-      <div className="game-root">
-        <GameCanvas />
-        <GameHUD />
-        {(phase === 'loading' || phase === 'ready') && <LoadingScreen />}
-        {openCastleId && <button type="button" className="dim" aria-label="Close" onClick={closeCastle} />}
-        {openCastleId && <PortfolioModal castleId={openCastleId} />}
-      </div>
-    </ErrorBoundary>
+    <>
+      {gameSeen && (
+        <div className="view" hidden={view !== 'game'}>
+          {!webgl ? (
+            <NoWebGL />
+          ) : entered ? (
+            <ErrorBoundary>
+              <Suspense fallback={<Waiting />}>
+                <Game />
+              </Suspense>
+            </ErrorBoundary>
+          ) : (
+            <PhoneStart onEnter={() => setEntered(true)} />
+          )}
+        </div>
+      )}
+      {view === 'resume' && (
+        <Suspense fallback={null}>
+          <ResumePage />
+        </Suspense>
+      )}
+    </>
   )
 }
 
-function usePhone() {
-  const [phone, setPhone] = useState(() => window.matchMedia('(pointer: coarse) and (max-width: 1024px)').matches)
-  useEffect(() => {
-    const query = window.matchMedia('(pointer: coarse) and (max-width: 1024px)')
-    const update = () => setPhone(query.matches)
-    query.addEventListener('change', update)
-    return () => query.removeEventListener('change', update)
-  }, [])
-  return phone
+function Waiting() {
+  return (
+    <div className="loading">
+      <LanguageCorner />
+      <StartCard>
+        <LoadingBar progress={0} />
+      </StartCard>
+    </div>
+  )
+}
+
+/** На телефоне мир не загружается, пока его не попросят: это мегабайты трафика. */
+function PhoneStart({ onEnter }: { onEnter: () => void }) {
+  const { t } = useI18n()
+  return (
+    <div className="loading">
+      <LanguageCorner />
+      <StartCard link={false}>
+        <p className="muted">{t.phone.body}</p>
+        <div className="start-choice">
+          <button type="button" className="game-btn gold" onClick={showResume}>
+            {t.loading.resume}
+          </button>
+          <button type="button" className="game-btn" onClick={onEnter}>
+            {t.phone.open}
+          </button>
+        </div>
+      </StartCard>
+    </div>
+  )
+}
+
+function NoWebGL() {
+  const { t } = useI18n()
+  return (
+    <div className="loading">
+      <LanguageCorner />
+      <div className="loading-card frame">
+        <h1>{t.webgl.title}</h1>
+        <p>{t.webgl.body}</p>
+        <button type="button" className="game-btn gold" onClick={showResume}>
+          {t.loading.resume}
+        </button>
+      </div>
+    </div>
+  )
 }
 
 function hasWebGL() {
   try {
     const canvas = document.createElement('canvas')
-    return Boolean(canvas.getContext('webgl2') || canvas.getContext('webgl'))
+    const context = canvas.getContext('webgl2')
+    context?.getExtension('WEBGL_lose_context')?.loseContext()
+    return Boolean(context)
   } catch {
     return false
   }

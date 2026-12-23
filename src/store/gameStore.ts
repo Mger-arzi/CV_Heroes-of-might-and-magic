@@ -1,9 +1,67 @@
-import { CASTLES, SITES, SPAWN } from '../config/worldConfig.ts'
+import { RESUME_HASH } from '../app/route.ts'
+import { PLACES, SPAWN } from '../config/worldConfig.ts'
 import { timeFromClock } from '../game/lighting/timeOfDay.ts'
-import type { GamePhase, HeroSnapshot, Point, TimeMode, TimeOfDay } from '../types/game.ts'
+import type { Locale } from '../i18n/l10n.ts'
+import type { AppView, GamePhase, GraphicsLevel, HeroSnapshot, HudPanel, Point, TimeMode, TimeOfDay } from '../types/game.ts'
 import { create } from 'zustand'
 
+const LANGUAGE_KEY = 'portfo.language'
+const JOURNEY_KEY = 'portfo.journey'
+const GRAPHICS_KEY = 'portfo.graphics'
+
+function loadLanguage(): Locale {
+  try {
+    const saved = localStorage.getItem(LANGUAGE_KEY)
+    if (saved === 'ru' || saved === 'en') return saved
+  } catch {
+    /* localStorage может быть недоступен */
+  }
+  return 'ru'
+}
+
+interface Journey {
+  visited: string[]
+  /** Финал показывается один раз за путешествие. */
+  celebrated: boolean
+}
+
+function loadJourney(): Journey {
+  try {
+    const saved = JSON.parse(localStorage.getItem(JOURNEY_KEY) ?? '{}') as Partial<Journey>
+    const visited = Array.isArray(saved.visited) ? saved.visited : []
+    return { visited: PLACES.map((place) => place.id).filter((id) => visited.includes(id)), celebrated: saved.celebrated === true }
+  } catch {
+    return { visited: [], celebrated: false }
+  }
+}
+
+function save(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value)
+  } catch {
+    /* без сохранения всё работает до закрытия страницы */
+  }
+}
+
+function loadGraphics(): GraphicsLevel | 'auto' {
+  try {
+    const saved = localStorage.getItem(GRAPHICS_KEY)
+    if (saved === 'ultra' || saved === 'high' || saved === 'medium' || saved === 'low') return saved
+  } catch {
+    /* localStorage может быть недоступен */
+  }
+  return 'auto'
+}
+
 interface GameStore {
+  /** Королевство или обычная страница-резюме. */
+  view: AppView
+  journey: Journey
+  finale: boolean
+  panel: HudPanel | null
+  graphics: GraphicsLevel | 'auto'
+  /** Уровень, который подобрал автомат. */
+  autoGraphics: GraphicsLevel
   phase: GamePhase
   worldReady: boolean
   timeMode: TimeMode
@@ -18,8 +76,16 @@ interface GameStore {
   sfxOn: boolean
   musicVolume: number
   sfxVolume: number
-  settingsOpen: boolean
-  timeOpen: boolean
+  language: Locale
+  setView: (view: AppView) => void
+  markVisited: (id: string) => void
+  startFinale: () => void
+  endFinale: () => void
+  resetJourney: () => void
+  togglePanel: (panel: HudPanel) => void
+  closePanel: () => void
+  setGraphics: (graphics: GraphicsLevel | 'auto') => void
+  setAutoGraphics: (level: GraphicsLevel) => void
   markReady: () => void
   setPhase: (phase: GamePhase) => void
   setTimeMode: (mode: TimeMode) => void
@@ -29,13 +95,11 @@ interface GameStore {
   setHoveredCastle: (id: string | null) => void
   syncHero: (hero: HeroSnapshot) => void
   setRoute: (path: Point[], destination: Point | null) => void
-  toggleSettings: () => void
-  toggleTimePanel: () => void
-  closePanels: () => void
   setMusicOn: (value: boolean) => void
   setSfxOn: (value: boolean) => void
   setMusicVolume: (value: number) => void
   setSfxVolume: (value: number) => void
+  setLanguage: (language: Locale) => void
 }
 
 const initialHero: HeroSnapshot = {
@@ -47,6 +111,12 @@ const initialHero: HeroSnapshot = {
 }
 
 export const useGameStore = create<GameStore>((set, get) => ({
+  view: window.location.hash === RESUME_HASH ? 'resume' : 'game',
+  journey: loadJourney(),
+  finale: false,
+  panel: null,
+  graphics: loadGraphics(),
+  autoGraphics: 'high',
   phase: 'loading',
   worldReady: false,
   timeMode: 'auto',
@@ -61,8 +131,41 @@ export const useGameStore = create<GameStore>((set, get) => ({
   sfxOn: true,
   musicVolume: 0.1,
   sfxVolume: 0.4,
-  settingsOpen: false,
-  timeOpen: false,
+  language: loadLanguage(),
+
+  setView: (view) => set({ view }),
+
+  markVisited: (id) => {
+    const { journey } = get()
+    if (journey.visited.includes(id)) return
+    const next = { ...journey, visited: [...journey.visited, id] }
+    save(JOURNEY_KEY, JSON.stringify(next))
+    set({ journey: next })
+  },
+
+  startFinale: () => {
+    const next = { ...get().journey, celebrated: true }
+    save(JOURNEY_KEY, JSON.stringify(next))
+    set({ journey: next, finale: true, panel: null })
+  },
+
+  endFinale: () => set({ finale: false }),
+
+  resetJourney: () => {
+    const next = { visited: [], celebrated: false }
+    save(JOURNEY_KEY, JSON.stringify(next))
+    set({ journey: next })
+  },
+
+  togglePanel: (panel) => set({ panel: get().panel === panel ? null : panel }),
+
+  closePanel: () => set({ panel: null }),
+
+  setGraphics: (graphics) => {
+    save(GRAPHICS_KEY, graphics)
+    set({ graphics })
+  },
+  setAutoGraphics: (autoGraphics) => set({ autoGraphics }),
 
   markReady: () => {
     const phase = get().phase
@@ -73,7 +176,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
   setTimeMode: (timeMode) => set({ timeMode }),
   setTimeOfDay: (timeOfDay) => set({ timeOfDay }),
 
-  setOpenCastle: (openCastleId) => set({ openCastleId, settingsOpen: false, timeOpen: false }),
+  setOpenCastle: (openCastleId) => set({ openCastleId, panel: null }),
 
   setNearbyCastle: (nearbyCastleId) => {
     if (get().nearbyCastleId !== nearbyCastleId) set({ nearbyCastleId })
@@ -93,17 +196,26 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
   setRoute: (path, destination) => set({ path, destination }),
 
-  toggleSettings: () => set({ settingsOpen: !get().settingsOpen, timeOpen: false }),
-  toggleTimePanel: () => set({ timeOpen: !get().timeOpen, settingsOpen: false }),
-  closePanels: () => set({ settingsOpen: false, timeOpen: false }),
-
   setMusicOn: (musicOn) => set({ musicOn }),
   setSfxOn: (sfxOn) => set({ sfxOn }),
   setMusicVolume: (musicVolume) => set({ musicVolume }),
   setSfxVolume: (sfxVolume) => set({ sfxVolume }),
+  setLanguage: (language) => {
+    save(LANGUAGE_KEY, language)
+    set({ language })
+  },
 }))
 
 export function castleById(id: string | null) {
   if (!id) return undefined
-  return CASTLES.find((castle) => castle.id === id) ?? SITES.find((site) => site.id === id)
+  return PLACES.find((place) => place.id === id)
+}
+
+/** Всадник слушается управления: мир на экране, и поверх него ничего не открыто. */
+export function canRide(state: GameStore) {
+  return state.view === 'game' && state.phase === 'playing' && !state.openCastleId && !state.finale
+}
+
+export function graphicsLevel(state: GameStore): GraphicsLevel {
+  return state.graphics === 'auto' ? state.autoGraphics : state.graphics
 }

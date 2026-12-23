@@ -1,97 +1,104 @@
 import { portfolioData } from '../config/portfolioData.ts'
 import { audio } from '../game/audio/AudioManager.ts'
-import { motion } from '../game/motion.ts'
-import { TIME_LABELS, timeFromClock } from '../game/lighting/timeOfDay.ts'
+import { startIntro } from '../game/intro.ts'
+import { timeFromClock } from '../game/lighting/timeOfDay.ts'
+import { useI18n } from '../i18n/useI18n.ts'
 import { castleById, useGameStore } from '../store/gameStore.ts'
-import type { HeroAnim, TimeOfDay } from '../types/game.ts'
+import type { GraphicsLevel, HudPanel, TimeOfDay } from '../types/game.ts'
+import { PLACES } from '../config/worldConfig.ts'
+import { showResume } from '../app/route.ts'
+import { Chronicle } from './Chronicle.tsx'
 import { HorseIcon } from './HorseIcon.tsx'
+import { Icon, type IconName } from './Icons.tsx'
 import { InteractionHint } from './InteractionHint.tsx'
+import { LanguageSwitch } from './LanguageSwitch.tsx'
+import { isTouch } from './media.ts'
 import { Minimap } from './Minimap.tsx'
 
-const STATUS: Record<HeroAnim, string> = {
-  idle: 'Exploring the kingdom',
-  walk: 'Walking the road',
-  trot: 'Riding',
-  gallop: 'Galloping',
-  turn: 'Turning',
-  stop: 'Slowing down',
-}
-
+const GRAPHICS: (GraphicsLevel | 'auto')[] = ['auto', 'ultra', 'high', 'medium', 'low']
 const TIMES: TimeOfDay[] = ['morning', 'day', 'evening', 'night']
+const TIME_ICONS: Record<TimeOfDay, IconName> = { morning: 'sunrise', day: 'sun', evening: 'sunset', night: 'moon' }
 
 export function GameHUD() {
   const phase = useGameStore((state) => state.phase)
   const hero = useGameStore((state) => state.hero)
   const nearbyId = useGameStore((state) => state.nearbyCastleId)
-  const settingsOpen = useGameStore((state) => state.settingsOpen)
-  const timeOpen = useGameStore((state) => state.timeOpen)
+  const panel = useGameStore((state) => state.panel)
+  const visited = useGameStore((state) => state.journey.visited.length)
+  const graphics = useGameStore((state) => state.graphics)
+  const finale = useGameStore((state) => state.finale)
   const musicOn = useGameStore((state) => state.musicOn)
   const sfxOn = useGameStore((state) => state.sfxOn)
   const timeOfDay = useGameStore((state) => state.timeOfDay)
   const timeMode = useGameStore((state) => state.timeMode)
   const musicVolume = useGameStore((state) => state.musicVolume)
   const sfxVolume = useGameStore((state) => state.sfxVolume)
+  const { t, tx, place, fill } = useI18n()
   const nearby = castleById(nearbyId)
   const profile = portfolioData.profile
 
-  if (phase === 'loading' || phase === 'ready') return null
+  if (phase !== 'playing') return null
 
-  const skip = () => {
-    audio.play('click')
-    motion.intro = 1
-    motion.snapCamera = true
-    useGameStore.getState().setPhase('playing')
-  }
+  const toggle = (name: HudPanel) => () => useGameStore.getState().togglePanel(name)
 
   return (
     <div className="hud">
-      {phase === 'intro' && (
-        <button type="button" className="game-btn skip" onClick={skip}>
-          Skip intro
-        </button>
-      )}
-      {phase === 'playing' && (
+      {!finale && (
         <>
-          <section className="panel hero-card">
+          <section className="panel frame hero-card">
             <HorseIcon />
             <div>
-              <strong>{profile.name}</strong>
-              <p>{nearby ? `At the gates of ${nearby.title}` : STATUS[hero.anim]}</p>
+              <strong>{tx(profile.name)}</strong>
+              <p aria-live="polite">{nearby ? fill(t.hud.atGates, { name: place(nearby.id, nearby.title) }) : t.status[hero.anim]}</p>
             </div>
           </section>
 
-          <section className="panel top-actions">
-            <button type="button" className="game-btn tiny" onClick={() => click(() => useGameStore.getState().toggleTimePanel())}>
-              {timeMode === 'auto' ? 'Auto' : TIME_LABELS[timeOfDay]}
-            </button>
-            <button type="button" className="game-btn tiny" onClick={() => click(() => useGameStore.getState().setSfxOn(!sfxOn))}>
-              {sfxOn ? 'Sound on' : 'Sound off'}
-            </button>
-            <button type="button" className="game-btn tiny" onClick={() => click(toggleMusic)}>
-              {musicOn ? 'Music on' : 'Music off'}
-            </button>
-            <button type="button" className="game-btn tiny" onClick={() => click(() => useGameStore.getState().toggleSettings())}>
-              Settings
-            </button>
+          <section className="panel frame top-actions">
+            <Tool icon="book" label={`${t.chronicle.title}: ${fill(t.chronicle.progress, { done: String(visited), total: String(PLACES.length) })}`} open={panel === 'chronicle'} onClick={toggle('chronicle')} count={`${visited}/${PLACES.length}`} />
+            <Tool icon={TIME_ICONS[timeOfDay]} label={`${t.hud.timeOfDay}: ${timeMode === 'auto' ? t.hud.auto : t.time[timeOfDay]}`} open={panel === 'time'} onClick={toggle('time')} />
+            <Tool icon={sfxOn ? 'sound' : 'soundOff'} label={sfxOn ? t.hud.soundOn : t.hud.soundOff} muted={!sfxOn} onClick={() => useGameStore.getState().setSfxOn(!sfxOn)} />
+            <Tool icon={musicOn ? 'music' : 'musicOff'} label={musicOn ? t.hud.musicOn : t.hud.musicOff} muted={!musicOn} onClick={toggleMusic} />
+            <Tool icon="gear" label={t.hud.settings} open={panel === 'settings'} onClick={toggle('settings')} />
+            <Tool icon="help" label={t.hud.help} open={panel === 'help'} onClick={toggle('help')} />
+            <LanguageSwitch />
           </section>
 
-          {timeOpen && (
-            <section className="panel time-panel">
-              <button type="button" className="game-btn tiny" onClick={() => pickTime('auto')}>
-                Auto
+          {panel === 'chronicle' && <Chronicle />}
+
+          {panel === 'time' && (
+            <section className="panel frame side-panel" aria-label={t.hud.timeOfDay}>
+              <h2>{t.hud.timeOfDay}</h2>
+              <button type="button" className="game-btn tiny" aria-pressed={timeMode === 'auto'} onClick={() => pickTime('auto')}>
+                {t.hud.auto}
               </button>
               {TIMES.map((time) => (
-                <button key={time} type="button" className="game-btn tiny" onClick={() => pickTime(time)}>
-                  {TIME_LABELS[time]}
+                <button key={time} type="button" className="game-btn tiny" aria-pressed={timeMode === 'manual' && timeOfDay === time} onClick={() => pickTime(time)}>
+                  <Icon name={TIME_ICONS[time]} />
+                  {t.time[time]}
                 </button>
               ))}
             </section>
           )}
 
-          {settingsOpen && (
-            <section className="panel settings">
+          {panel === 'help' && (
+            <section className="panel frame side-panel" aria-label={t.hud.help}>
+              <h2>{t.hud.help}</h2>
+              <dl className="help-list">
+                {(isTouch ? t.hud.touchHelpList : t.hud.helpList).map(([key, action]) => (
+                  <div key={key}>
+                    <dt>{key}</dt>
+                    <dd>{action}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+          )}
+
+          {panel === 'settings' && (
+            <section className="panel frame side-panel settings" aria-label={t.hud.settings}>
+              <h2>{t.hud.settings}</h2>
               <label>
-                Music
+                {t.hud.music}
                 <input
                   type="range"
                   min={0}
@@ -102,7 +109,7 @@ export function GameHUD() {
                 />
               </label>
               <label>
-                Sound
+                {t.hud.sound}
                 <input
                   type="range"
                   min={0}
@@ -112,22 +119,56 @@ export function GameHUD() {
                   onChange={(event) => useGameStore.getState().setSfxVolume(Number(event.target.value))}
                 />
               </label>
-              <p className="muted">Music file: public/audio/geroi-3-main-menu.mp3</p>
+              <label>
+                {t.graphics.label}
+                <select value={graphics} onChange={(event) => useGameStore.getState().setGraphics(event.target.value as GraphicsLevel | 'auto')}>
+                  {GRAPHICS.map((level) => (
+                    <option key={level} value={level}>
+                      {t.graphics[level]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button type="button" className="game-btn tiny" onClick={showResume}>
+                {t.loading.resume}
+              </button>
+              <button type="button" className="game-btn tiny" onClick={startIntro}>
+                {t.hud.replay}
+              </button>
+              <button type="button" className="game-btn tiny" disabled={visited === 0} onClick={() => useGameStore.getState().resetJourney()}>
+                {t.chronicle.restart}
+              </button>
+              {import.meta.env.DEV && <p className="muted">{t.hud.musicFile}</p>}
             </section>
           )}
 
           <Minimap />
           <InteractionHint />
-          <p className="controls">WASD or arrows to ride · Click a road or castle · Scroll to zoom · Hold the mouse wheel and drag to turn · Esc to close</p>
+          {!nearby && <p className="controls">{isTouch ? t.hud.touchControls : t.hud.controls}</p>}
         </>
       )}
     </div>
   )
 }
 
-function click(action: () => void) {
-  audio.play('click')
-  action()
+/** Кнопка со значком. Подпись видна при наведении и читается вслух. */
+function Tool({ icon, label, open, muted, count, onClick }: { icon: IconName; label: string; open?: boolean; muted?: boolean; count?: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      className={`game-btn icon-btn${muted ? ' is-muted' : ''}${count ? ' has-count' : ''}`}
+      aria-label={label}
+      aria-expanded={open}
+      title={label}
+      onClick={() => {
+        audio.play('click')
+        onClick()
+      }}
+    >
+      <Icon name={icon} />
+      {count}
+    </button>
+  )
 }
 
 function toggleMusic() {
@@ -147,5 +188,5 @@ function pickTime(value: 'auto' | TimeOfDay) {
     store.setTimeMode('manual')
     store.setTimeOfDay(value)
   }
-  store.closePanels()
+  store.togglePanel('time')
 }

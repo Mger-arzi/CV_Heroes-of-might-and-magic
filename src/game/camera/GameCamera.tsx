@@ -1,13 +1,25 @@
 import { useEffect, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
-import type { PerspectiveCamera } from 'three'
-import { Vector3 } from 'three'
+import { PerspectiveCamera, Vector3 } from 'three'
 import { HALF } from '../../config/worldConfig.ts'
-import { useGameStore } from '../../store/gameStore.ts'
-import { clamp, lerp } from '../math.ts'
+import { canRide, useGameStore } from '../../store/gameStore.ts'
+import { clamp, lerp, prefersCalm, smoothstep } from '../math.ts'
+import { INTRO_SECONDS, finishIntro } from '../intro.ts'
 import { motion } from '../motion.ts'
+import { introShot, overviewZoom, shotZoom } from './introShot.ts'
 
-interface Pose {
+const ZOOM_MIN = 0.2
+const ZOOM_MAX = 1.35
+const DISTANCE = 98
+const DRAG_START = 6
+const LIMIT = HALF + 10
+/** Дальше этого масштаба играть неудобно: на узком экране после вступления камера чуть опускается. */
+const PLAY_FAR = 1.12
+/** Высота подписей на экране, px: вблизи и на общем виде. */
+const LABEL_NEAR = 9.5
+const LABEL_FAR = 12
+
+export interface Pose {
   px: number
   py: number
   pz: number
@@ -16,73 +28,170 @@ interface Pose {
   lz: number
 }
 
+/** Куда камера смотрит на самом деле. `motion.zoom` и герой — это цели, сюда они приходят плавно. */
+const view = {
+  x: 0,
+  z: 0,
+  zoom: motion.zoom,
+  slideX: 0,
+  slideZ: 0,
+  /** Точка карты, которая должна остаться под курсором при масштабе колесом. */
+  anchor: null as null | { sx: number; sy: number; x: number; z: number },
+}
+
 export function GameCamera() {
   const camera = useThree((state) => state.camera)
   const gl = useThree((state) => state.gl)
-  const look = useRef(new Vector3(0, 0, 0))
-  const desiredPos = useRef(new Vector3())
-  const desiredLook = useRef(new Vector3())
+  const pose = useRef<Pose | null>(null)
+  const pointer = useRef({ clientX: NaN, clientY: NaN })
+  const labelSize = useRef(0)
 
   useEffect(() => {
     const element = gl.domElement
+    let mode: 'none' | 'pan' | 'orbit' = 'none'
+    let startX = 0
+    let startY = 0
     let lastX = 0
-    let lastY = 0
+    let lastTime = 0
+    let grabbed: { x: number; z: number } | null = null
     let moved = false
 
+    /** Пальцы на экране. Вдвоём они меняют масштаб и поворачивают карту. */
+    const fingers = new Map<number, { x: number; y: number }>()
+    let pinch: { span: number; angle: number; x: number; y: number } | null = null
+    const readPinch = () => {
+      const [a, b] = [...fingers.values()]
+      return { span: Math.max(20, Math.hypot(b.x - a.x, b.y - a.y)), angle: Math.atan2(b.y - a.y, b.x - a.x), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
+    }
+
+    const canMove = () => canRide(useGameStore.getState())
     const onDown = (event: PointerEvent) => {
-      motion.suppressClick = false
-      if (event.button === 1) {
-        event.preventDefault()
-        motion.orbiting = true
-        moved = false
-        lastX = event.clientX
-        lastY = event.clientY
-        return
-      }
-      if (event.button !== 0 && event.button !== 2) return
-      motion.panning = true
+      if (event.pointerType === 'touch') {
+        if (fingers.size === 0) motion.suppressClick = false
+        fingers.set(event.pointerId, { x: event.clientX, y: event.clientY })
+        if (fingers.size === 2 && canMove()) {
+          mode = 'none'
+          moved = false
+          motion.dragging = false
+          motion.suppressClick = true
+          motion.follow = false
+          view.slideX = 0
+          view.slideZ = 0
+          pinch = readPinch()
+          grabbed = groundUnder(camera, element, pinch.x, pinch.y)
+        }
+        if (fingers.size > 1) return
+      } else motion.suppressClick = false
+      if (event.button === 1) event.preventDefault()
+      if (event.button > 2 || !canMove()) return
+      mode = event.button === 1 ? 'orbit' : 'pan'
+      motion.dragging = true
       moved = false
+      startX = event.clientX
+      startY = event.clientY
       lastX = event.clientX
-      lastY = event.clientY
+      view.slideX = 0
+      view.slideZ = 0
+      grabbed = groundUnder(camera, element, event.clientX, event.clientY)
     }
     const onMove = (event: PointerEvent) => {
-      if (!motion.panning && !motion.orbiting) return
-      const dx = event.clientX - lastX
-      const dy = event.clientY - lastY
-      lastX = event.clientX
-      lastY = event.clientY
-      if (Math.hypot(dx, dy) > 3) moved = true
-      const state = useGameStore.getState()
-      if (state.phase !== 'playing') return
-      if (motion.orbiting) {
-        motion.orbit += dx * 0.008
+      if (event.pointerType === 'touch') {
+        const finger = fingers.get(event.pointerId)
+        if (finger) {
+          finger.x = event.clientX
+          finger.y = event.clientY
+        }
+        if (pinch && fingers.size === 2) {
+          const now = readPinch()
+          motion.zoom = clamp((motion.zoom * pinch.span) / now.span, ZOOM_MIN, ZOOM_MAX)
+          motion.orbit += Math.atan2(Math.sin(now.angle - pinch.angle), Math.cos(now.angle - pinch.angle))
+          view.anchor = grabbed && { sx: now.x, sy: now.y, x: grabbed.x, z: grabbed.z }
+          pinch = now
+          return
+        }
+      } else {
+        // Прокрутка у края экрана нужна мыши. Палец после касания остался бы «у края» навсегда.
+        pointer.current.clientX = event.clientX
+        pointer.current.clientY = event.clientY
+      }
+      if (mode === 'none') return
+      // Порог считается от места нажатия, поэтому медленное движение тоже распознаётся как перетаскивание.
+      if (!moved && Math.hypot(event.clientX - startX, event.clientY - startY) < DRAG_START) return
+      if (!moved) {
+        moved = true
+        motion.suppressClick = true
+        motion.follow = false
+        view.anchor = null
+        element.style.cursor = 'grabbing'
+        lastTime = event.timeStamp
+      }
+      if (mode === 'orbit') {
+        motion.orbit += (event.clientX - lastX) * 0.008
+        lastX = event.clientX
         return
       }
-      if (state.openCastleId) return
-      motion.panX = clamp(motion.panX - (dx - dy) * 0.03, -8, 8)
-      motion.panZ = clamp(motion.panZ - (dx + dy) * 0.03, -8, 8)
+      const now = groundUnder(camera, element, event.clientX, event.clientY)
+      if (!now || !grabbed) return
+      const dx = grabbed.x - now.x
+      const dz = grabbed.z - now.z
+      slide(dx, dz)
+      applyPose(camera, playPose())
+      const span = Math.max(8, event.timeStamp - lastTime) / 1000
+      lastTime = event.timeStamp
+      view.slideX = lerp(view.slideX, dx / span, 0.35)
+      view.slideZ = lerp(view.slideZ, dz / span, 0.35)
     }
-    const onUp = () => {
-      if (moved) motion.suppressClick = true
-      motion.panning = false
-      motion.orbiting = false
+    const onUp = (event: PointerEvent) => {
+      if (event.pointerType === 'touch') {
+        fingers.delete(event.pointerId)
+        if (pinch) {
+          if (fingers.size === 0) {
+            pinch = null
+            window.setTimeout(() => (motion.suppressClick = false), 0)
+          }
+          return
+        }
+      }
+      if (mode === 'none') return
+      if (moved) {
+        motion.suppressClick = true
+        element.style.cursor = 'auto'
+        // Клик приходит сразу после pointerup. Если он ушёл мимо сцены, флаг не должен съесть следующий.
+        window.setTimeout(() => (motion.suppressClick = false), 0)
+      }
+      if (event.timeStamp - lastTime > 70 || prefersCalm()) {
+        view.slideX = 0
+        view.slideZ = 0
+      }
+      mode = 'none'
+      motion.dragging = false
       moved = false
     }
     const blockWheelClick = (event: MouseEvent) => {
       if (event.button === 1) event.preventDefault()
     }
     const onWheel = (event: WheelEvent) => {
-      const state = useGameStore.getState()
-      if (state.phase !== 'playing' || state.openCastleId) return
+      if (!canMove()) return
       event.preventDefault()
-      motion.zoom = clamp(motion.zoom + event.deltaY * 0.0009, 0.92, 1.15)
+      const lines = event.deltaMode === 1 ? event.deltaY * 32 : event.deltaY
+      // Умножение, а не сложение: шаг колеса одинаково заметен и вблизи, и издалека.
+      motion.zoom = clamp(motion.zoom * Math.exp(clamp(lines, -240, 240) * 0.0013), ZOOM_MIN, ZOOM_MAX)
+      if (motion.riding) return
+      motion.follow = false
+      const spot = groundUnder(camera, element, event.clientX, event.clientY)
+      view.anchor = spot && { sx: event.clientX, sy: event.clientY, x: spot.x, z: spot.z }
     }
     const onMenu = (event: Event) => event.preventDefault()
+    const onLeave = () => {
+      pointer.current.clientX = NaN
+    }
 
     element.addEventListener('pointerdown', onDown)
     element.addEventListener('mousedown', blockWheelClick)
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
+    document.documentElement.addEventListener('pointerleave', onLeave)
     element.addEventListener('wheel', onWheel, { passive: false })
     element.addEventListener('contextmenu', onMenu)
     return () => {
@@ -90,62 +199,160 @@ export function GameCamera() {
       element.removeEventListener('mousedown', blockWheelClick)
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
+      document.documentElement.removeEventListener('pointerleave', onLeave)
       element.removeEventListener('wheel', onWheel)
       element.removeEventListener('contextmenu', onMenu)
     }
-  }, [gl])
+  }, [camera, gl])
 
-  useFrame((_, delta) => {
+  useFrame((_, frameDelta) => {
+    const delta = Math.min(frameDelta, 0.05)
     const state = useGameStore.getState()
-    const pose = cameraPose(state.phase, state.openCastleId !== null)
-    desiredPos.current.set(pose.px, pose.py, pose.pz)
-    desiredLook.current.set(pose.lx, pose.ly, pose.lz)
-    const view = camera as PerspectiveCamera
+    const playing = state.phase === 'playing'
+    const ease = (rate: number) => 1 - Math.exp(-rate * delta)
 
-    if (motion.snapCamera || state.phase === 'loading' || state.phase === 'ready') {
-      view.position.copy(desiredPos.current)
-      look.current.copy(desiredLook.current)
-      motion.snapCamera = false
-    } else {
-      const blend = 1 - Math.exp(-3.1 * delta)
-      view.position.lerp(desiredPos.current, blend)
-      look.current.lerp(desiredLook.current, blend)
+    if (motion.riding && !motion.dragging && !wasRiding) motion.follow = true
+    wasRiding = motion.riding
+
+    if (state.phase === 'intro') {
+      if (!filming) {
+        filming = true
+        // Последний кадр вступления — вся карта целиком, на любом экране.
+        view.zoom = camera instanceof PerspectiveCamera ? overviewZoom(camera, (zoom) => orbitPose(...lookAt(zoom), zoom)) : 1
+        motion.zoom = view.zoom
+      }
+    } else if (filming) {
+      filming = false
+      if (view.zoom > PLAY_FAR) motion.zoom = 0.8
     }
-    view.lookAt(look.current)
 
-    if (!motion.panning && !motion.focus) {
-      const back = 1 - Math.exp(-4 * delta)
-      motion.panX = lerp(motion.panX, 0, back)
-      motion.panZ = lerp(motion.panZ, 0, back)
+    view.zoom += (motion.zoom - view.zoom) * ease(filming ? 0 : motion.zoom < view.zoom && view.zoom > PLAY_FAR ? 2 : 9)
+    if (motion.follow || !playing) {
+      const target = heroLook(view.zoom)
+      const rate = motion.snapCamera || !playing ? 1 : ease(3.6)
+      view.x += (target.x - view.x) * rate
+      view.z += (target.z - view.z) * rate
+      view.anchor = null
+    } else if (!motion.dragging) {
+      if (playing && !state.openCastleId) edgeScroll(gl.domElement, pointer.current, delta)
+      slide(view.slideX * delta, view.slideZ * delta)
+      view.slideX *= Math.exp(-5.5 * delta)
+      view.slideZ *= Math.exp(-5.5 * delta)
+    }
+
+    let goal = state.phase === 'intro' ? introShot(Math.min(motion.intro, 1), playPose()) : playing ? playPose() : idlePose(_.clock.elapsedTime)
+    if (playing && state.openCastleId && motion.focus) goal = orbitPose(motion.focus.x, motion.focus.z, 0.34)
+
+    const settled = pose.current && !motion.snapCamera && playing
+    // Во время перетаскивания камера не должна отставать от руки. Сглаживание нужно на переходах между режимами.
+    if (settled && (state.openCastleId || transition > 0)) {
+      if (state.openCastleId) transition = 1
+      else transition = Math.max(0, transition - delta / 1.1)
+      pose.current = mixPose(pose.current as Pose, goal, ease(state.openCastleId ? 3.2 : 3.2 + (1 - transition) * 22))
+    } else {
+      pose.current = goal
+    }
+    motion.snapCamera = false
+    applyPose(camera, pose.current)
+
+    if (view.anchor && playing && !motion.dragging && !state.openCastleId) {
+      const spot = groundUnder(camera, gl.domElement, view.anchor.sx, view.anchor.sy)
+      if (spot) {
+        slide(view.anchor.x - spot.x, view.anchor.z - spot.z)
+        if (transition === 0) {
+          pose.current = playPose()
+          applyPose(camera, pose.current)
+        }
+      }
+      if (Math.abs(view.zoom - motion.zoom) < 0.002) view.anchor = null
+    }
+
+    motion.lookX = playing ? view.x : pose.current.lx
+    motion.lookZ = playing ? view.z : pose.current.lz
+    motion.viewZoom = filming ? shotZoom(pose.current, SHOT_UNIT) : view.zoom
+    if (playing) writeCorners(camera, gl.domElement)
+
+    const size = LABEL_NEAR + (LABEL_FAR - LABEL_NEAR) * smoothstep(0.3, 0.95, view.zoom)
+    if (Math.abs(size - labelSize.current) > 0.03) {
+      labelSize.current = size
+      document.documentElement.style.setProperty('--label-size', `${size.toFixed(2)}px`)
     }
 
     if (state.phase === 'intro') {
-      motion.intro += delta / 7.2
-      if (motion.intro >= 1) state.setPhase('playing')
+      // Подвисший кадр не должен съедать кусок сцены.
+      motion.intro += Math.min(frameDelta, 0.1) / INTRO_SECONDS
+      if (motion.intro >= 1) finishIntro()
     }
   })
 
   return null
 }
 
-function followPose(x: number, z: number, zoom: number, wide = true): Pose {
-  const dist = (wide ? 98 : 28) * zoom
-  const lookX = wide ? x * 0.22 - 3 : x
-  const lookZ = wide ? z * 0.22 + 1 : z
-  const spin = Math.PI / 4 + motion.orbit
-  const radius = dist * 1.02
+function writeCorners(camera: unknown, element: HTMLElement) {
+  const { left, right, top, bottom } = element.getBoundingClientRect()
+  // У скрытого холста нет размера, и углы получились бы NaN.
+  if (right <= left || bottom <= top) return
+  const corners = [[left, top], [right, top], [right, bottom], [left, bottom]]
+  corners.forEach(([x, y], index) => {
+    const spot = groundUnder(camera, element, x, y)
+    if (!spot) return
+    motion.viewCorners[index * 2] = spot.x
+    motion.viewCorners[index * 2 + 1] = spot.z
+  })
+}
+
+let wasRiding = false
+/** Идёт вступление, и общий план для него уже рассчитан. */
+let filming = false
+/** Расстояние от камеры до центра кадра при масштабе 1. */
+const SHOT_UNIT = DISTANCE * Math.hypot(1.02, 1.05)
+/** От 1 до 0: сколько осталось от плавного возврата после закрытия окна. */
+let transition = 0
+
+function slide(dx: number, dz: number) {
+  view.x = clamp(view.x + dx, -LIMIT, LIMIT)
+  view.z = clamp(view.z + dz, -LIMIT, LIMIT)
+}
+
+/** Издалека видно всё королевство, вблизи камера держится за всадника. */
+function heroLook(zoom: number) {
+  const close = 1 - smoothstep(0.42, 0.85, zoom)
   return {
-    px: lookX + Math.sin(spin) * radius,
-    py: dist * 1.05,
-    pz: lookZ + Math.cos(spin) * radius,
-    lx: lookX,
-    ly: 0,
-    lz: lookZ,
+    x: lerp(motion.x * 0.22 - 3, motion.x, close),
+    z: lerp(motion.z * 0.22 + 1, motion.z, close),
   }
 }
 
-function mixPose(a: Pose, b: Pose, t: number): Pose {
-  const k = t * t * (3 - 2 * t)
+function orbitPose(x: number, z: number, zoom: number): Pose {
+  const distance = DISTANCE * zoom
+  const spin = Math.PI / 4 + motion.orbit
+  return {
+    px: x + Math.sin(spin) * distance * 1.02,
+    py: distance * 1.05,
+    pz: z + Math.cos(spin) * distance * 1.02,
+    lx: x,
+    ly: 0,
+    lz: z,
+  }
+}
+
+function lookAt(zoom: number): [number, number] {
+  const look = heroLook(zoom)
+  return [look.x, look.z]
+}
+
+function playPose(): Pose {
+  return orbitPose(view.x, view.z, view.zoom)
+}
+
+/** Стартовый экран: медленный облёт королевства за карточкой. */
+function idlePose(time: number): Pose {
+  const angle = prefersCalm() ? 0.6 : 0.6 + time * 0.035
+  return { px: Math.sin(angle) * 62, py: 44, pz: Math.cos(angle) * 62, lx: 0, ly: 0, lz: 0 }
+}
+
+function mixPose(a: Pose, b: Pose, k: number): Pose {
   return {
     px: lerp(a.px, b.px, k),
     py: lerp(a.py, b.py, k),
@@ -156,30 +363,34 @@ function mixPose(a: Pose, b: Pose, t: number): Pose {
   }
 }
 
-function cameraPose(phase: string, modal: boolean): Pose {
-  if (phase === 'loading' || phase === 'ready') {
-    return { px: 6, py: 78, pz: 10, lx: 0, ly: 0, lz: 0 }
-  }
-  if (phase === 'intro') return introPose(Math.min(motion.intro, 1))
-
-  const focus = modal ? motion.focus : null
-  const edge = HALF - 8
-  const x = clamp((focus?.x ?? motion.x) + (focus ? 0 : motion.panX), -edge, edge)
-  const z = clamp((focus?.z ?? motion.z) + (focus ? 0 : motion.panZ), -edge, edge)
-  return followPose(x, z, focus ? motion.zoom * 0.9 : motion.zoom, !focus)
+function applyPose(camera: { position: Vector3; lookAt: (x: number, y: number, z: number) => void; updateMatrixWorld: () => void }, pose: Pose) {
+  camera.position.set(pose.px, pose.py, pose.pz)
+  camera.lookAt(pose.lx, pose.ly, pose.lz)
+  camera.updateMatrixWorld()
 }
 
-function introPose(t: number): Pose {
-  const hero = followPose(motion.x, motion.z, 1)
-  const keys: { t: number; pose: Pose }[] = [
-    { t: 0, pose: { px: 6, py: 78, pz: 10, lx: 0, ly: 0, lz: 0 } },
-    { t: 0.4, pose: { px: -16, py: 46, pz: -6, lx: -12, ly: 1, lz: -14 } },
-    { t: 0.72, pose: { px: 14, py: 40, pz: 12, lx: 10, ly: 1, lz: 8 } },
-    { t: 1, pose: hero },
-  ]
-  let index = 0
-  while (index < keys.length - 2 && t > keys[index + 1].t) index += 1
-  const from = keys[index]
-  const to = keys[index + 1]
-  return mixPose(from.pose, to.pose, (t - from.t) / (to.t - from.t))
+const ray = new Vector3()
+
+/** Точка на уровне земли под курсором. */
+function groundUnder(camera: unknown, element: HTMLElement, clientX: number, clientY: number) {
+  if (!(camera instanceof PerspectiveCamera)) return null
+  const rect = element.getBoundingClientRect()
+  ray.set(((clientX - rect.left) / rect.width) * 2 - 1, 1 - ((clientY - rect.top) / rect.height) * 2, 0.5)
+  ray.unproject(camera).sub(camera.position)
+  if (ray.y > -1e-3) return null
+  const t = -camera.position.y / ray.y
+  return { x: camera.position.x + ray.x * t, z: camera.position.z + ray.z * t }
+}
+
+function edgeScroll(element: HTMLElement, pointer: { clientX: number; clientY: number }, delta: number) {
+  const { clientX, clientY } = pointer
+  if (!Number.isFinite(clientX) || document.elementFromPoint(clientX, clientY) !== element) return
+  const rect = element.getBoundingClientRect()
+  const margin = 28
+  const side = clientX - rect.left < margin ? -1 : rect.right - clientX < margin ? 1 : 0
+  const up = clientY - rect.top < margin ? 1 : rect.bottom - clientY < margin ? -1 : 0
+  if (!side && !up) return
+  const spin = Math.PI / 4 + motion.orbit
+  const speed = 34 * view.zoom * delta
+  slide((Math.cos(spin) * side - Math.sin(spin) * up) * speed, (-Math.sin(spin) * side - Math.cos(spin) * up) * speed)
 }

@@ -7,10 +7,3 @@ export function timeFromClock(date = new Date()): TimeOfDay {
   if (hour >= 17 && hour < 21) return 'evening'
   return 'night'
 }
-
-export const TIME_LABELS: Record<TimeOfDay, string> = {
-  morning: 'Morning',
-  day: 'Day',
-  evening: 'Evening',
-  night: 'Night',
-}

@@ -37,6 +37,9 @@ export const ROAD_NODES: Record<string, Point> = {
   p4mid: place(16, 42),
   p4: place(18, 54),
   se: place(30, 30),
+  experience: place(36, -36),
+  skills: place(0, -37.5),
+  contact: place(39, 34),
 }
 
 export interface RoadEdgeConfig {
@@ -66,13 +69,16 @@ export const ROAD_EDGES: RoadEdgeConfig[] = [
   { a: 'south', b: 'se', kind: 'dirt', bend: -5 * S },
   { a: 'east', b: 'se', kind: 'path', bend: 6 * S },
   { a: 'west', b: 'bridgeA', kind: 'path', bend: -4 * S },
+  { a: 'north', b: 'skills', kind: 'dirt', bend: 3 * S },
+  { a: 'expMid', b: 'experience', kind: 'dirt', bend: -2 * S },
+  { a: 'se', b: 'contact', kind: 'dirt', bend: 1 * S },
 ]
 
 export const WALK_RADIUS: Record<RoadKind, number> = {
   dirt: 4.3 * S,
   stone: 4 * S,
   path: 3.55 * S,
-  bridge: 3.5 * S,
+  bridge: 1.05,
 }
 
 export const ROAD_HALF_WIDTH: Record<RoadKind, number> = {
@@ -82,7 +88,30 @@ export const ROAD_HALF_WIDTH: Record<RoadKind, number> = {
   bridge: 1.5 * S,
 }
 
-export const RIVER: Point[] = [
+/** Плавная линия через опорные точки (Catmull — Rom), без изломов русла. */
+function curve(points: Point[], steps: number): Point[] {
+  const line: Point[] = []
+  for (let i = 0; i < points.length - 1; i += 1) {
+    const before = points[Math.max(0, i - 1)]
+    const from = points[i]
+    const to = points[i + 1]
+    const after = points[Math.min(points.length - 1, i + 2)]
+    const blend = (a: number, b: number, c: number, d: number, t: number) =>
+      0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t * t * t)
+    for (let step = 0; step < steps; step += 1) {
+      const t = step / steps
+      line.push({ x: blend(before.x, from.x, to.x, after.x, t), z: blend(before.z, from.z, to.z, after.z, t) })
+    }
+  }
+  line.push(points[points.length - 1])
+  return line
+}
+
+/** Река приходит из-за гор и уходит за горизонт, поэтому её концов не видно. */
+export const RIVER: Point[] = curve([
+  place(-96, -330),
+  place(-52, -210),
+  place(-78, -130),
   place(-64, -74),
   place(-66, -28),
   place(-50, -2),
@@ -91,7 +120,10 @@ export const RIVER: Point[] = [
   place(2, 38),
   place(6, 58),
   place(-4, 78),
-]
+  place(22, 130),
+  place(-14, 210),
+  place(20, 330),
+], 8)
 
 export const RIVER_HALF = 2.15 * S
 
@@ -136,7 +168,7 @@ export const CASTLES: CastleConfig[] = [
     title: 'Castle of Projects IV',
     section: 'project',
     projectId: 'project-04',
-    style: 'river',
+    style: 'ivory',
     approach: ROAD_NODES.p4,
     position: place(18, 62),
   },
@@ -146,6 +178,8 @@ export interface SiteConfig {
   id: string
   title: string
   section: 'experience' | 'skills' | 'contact'
+  /** Место у входа, куда приезжает всадник. */
+  approach: Point
   position: Point
   model: string
   /** Самая длинная сторона модели, в мировых единицах. */
@@ -157,6 +191,7 @@ export const SITES: SiteConfig[] = [
     id: 'site-experience',
     title: 'Experience',
     section: 'experience',
+    approach: ROAD_NODES.experience,
     position: place(40, -46),
     model: '/models/landmarks/bell-tower.glb',
     size: 8.4,
@@ -165,6 +200,7 @@ export const SITES: SiteConfig[] = [
     id: 'site-skills',
     title: 'Skills',
     section: 'skills',
+    approach: ROAD_NODES.skills,
     position: place(0, -48),
     model: '/models/landmarks/temple.glb',
     size: 9.2,
@@ -173,19 +209,46 @@ export const SITES: SiteConfig[] = [
     id: 'site-contact',
     title: 'Contact',
     section: 'contact',
+    approach: ROAD_NODES.contact,
     position: place(50, 38),
-    model: '/models/landmarks/market.glb',
-    size: 10,
+    model: '/models/castles/castle-keep.glb',
+    size: 12,
   },
 ]
 
+export type PlaceConfig = CastleConfig | SiteConfig
+
+/** Всё, куда можно приехать: четыре замка и три постройки. */
+export const PLACES: PlaceConfig[] = [...CASTLES, ...SITES]
+
 export const LANDMARKS = [
   { kind: 'ruins' as const, ...place(18, -34) },
-  { kind: 'camp' as const, ...place(-30, 16) },
+  { kind: 'camp' as const, ...place(-39, 23) },
   { kind: 'mill' as const, ...place(40, 56) },
   { kind: 'well' as const, ...place(14, 16) },
   { kind: 'statue' as const, ...place(-12, -4) },
   { kind: 'arch' as const, ...place(12, 30) },
+]
+
+export interface HouseConfig extends Point {
+  kind: 'home' | 'manor' | 'watermill'
+  /** Куда смотрит фасад. */
+  face: Point
+}
+
+/** Деревни стоят в стороне от дорог: ни один дом не мешает проехать. */
+export const HOUSES: HouseConfig[] = [
+  { kind: 'manor', x: 28, z: 28.5, face: place(40, 56) },
+  { kind: 'home', x: 30, z: 33.5, face: place(40, 56) },
+  { kind: 'home', x: 26.5, z: 37, face: place(40, 56) },
+  { kind: 'home', x: -10.5, z: -21, face: { x: -10, z: -16 } },
+  { kind: 'manor', x: -14.5, z: -23.5, face: { x: -10, z: -18 } },
+  { kind: 'home', x: -6, z: -24, face: { x: -10, z: -18 } },
+  { kind: 'home', x: 29, z: 11.5, face: { x: 32, z: 7 } },
+  { kind: 'manor', x: 33, z: 14, face: { x: 33, z: 8 } },
+  { kind: 'home', x: -17, z: 32, face: { x: -13, z: 34 } },
+  { kind: 'manor', x: -19.5, z: 36, face: { x: -13, z: 34 } },
+  { kind: 'watermill', x: -25.2, z: 8.4, face: { x: -22, z: 4 } },
 ]
 
 export const PEAKS = [

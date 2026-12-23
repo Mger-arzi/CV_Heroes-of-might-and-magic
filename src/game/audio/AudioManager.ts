@@ -1,7 +1,7 @@
 import { assetFiles } from '../../config/assets.ts'
 import { useGameStore } from '../../store/gameStore.ts'
 
-type UiSound = 'click' | 'open' | 'close' | 'route' | 'arrive' | 'deny'
+type UiSound = 'click' | 'open' | 'close' | 'route' | 'arrive' | 'deny' | 'discover' | 'fanfare' | 'horn'
 
 /**
  * Ветер и щелчки интерфейса собираются в браузере.
@@ -174,6 +174,22 @@ class AudioManager {
       this.blip(now, 420, 0.1, 0.05)
       this.blip(now + 0.08, 640, 0.12, 0.04)
     }
+    // Новое место в летописи: короткий восходящий мотив. Финал: фанфары.
+    if (kind === 'discover') [523, 659, 784].forEach((note, i) => this.blip(now + i * 0.1, note, 0.28, 0.06))
+    // Далёкий рог: карта открылась целиком.
+    if (kind === 'horn') {
+      this.blip(now, 196, 0.7, 0.07)
+      this.blip(now, 294, 0.7, 0.05)
+      this.blip(now + 0.6, 262, 1.8, 0.07)
+      this.blip(now + 0.6, 392, 1.8, 0.05)
+    }
+    if (kind === 'fanfare') {
+      const notes: [number, number, number][] = [[0, 392, 0.2], [0.2, 523, 0.2], [0.4, 659, 0.2], [0.6, 784, 0.5], [1.15, 659, 0.2], [1.35, 784, 1.1]]
+      for (const [at, note, length] of notes) {
+        this.blip(now + at, note, length, 0.08)
+        this.blip(now + at, note / 2, length, 0.05)
+      }
+    }
     if (kind === 'close') this.blip(now, 300, 0.08, 0.04)
     if (kind === 'deny') this.blip(now, 180, 0.08, 0.04)
   }
@@ -247,7 +263,7 @@ class AudioManager {
       return
     }
 
-    const rate = speed > 6.4 ? 1.35 : speed > 3.6 ? 1.05 : 0.8
+    const rate = 0.72 + Math.min(1, speed / 7.2) * 0.6
     try {
       clip.playbackRate = rate
     } catch {

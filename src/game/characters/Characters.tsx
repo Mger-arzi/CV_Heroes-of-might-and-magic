@@ -1,18 +1,26 @@
 import { Component, Suspense, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { useAnimations, useGLTF } from '@react-three/drei'
-import { Box3, LoopRepeat, Mesh, Vector3, type AnimationClip, type Group, type Material, type SkinnedMesh } from 'three'
+import { Box3, LoopRepeat, Mesh, Vector3, type AnimationClip, type Group, type Material, type Object3D, type SkinnedMesh } from 'three'
 import { clone } from 'three/addons/utils/SkeletonUtils.js'
 import { LANDMARKS, ROAD_NODES } from '../../config/worldConfig.ts'
 import type { Point } from '../../types/game.ts'
 import { surfaceY } from '../world/height.ts'
+import { getNature, type FigureSpot } from '../world/scatter.ts'
 
 const TARGET_HEIGHT = 1.75
 const foot = new Vector3()
+const CENTER: Point = { x: 0, z: 0 }
 
 const soldier = offset(ROAD_NODES.west, 1.7, 1.15)
 const officer = offset(mark('well'), -1.7, -1.45)
 const king = offset(mark('ruins'), 2.05, 1.15)
+
+const FIGURE_URL: Record<FigureSpot['kind'], string> = {
+  soldier: '/models/characters/soldier.glb',
+  officer: '/models/characters/officer.glb',
+  king: '/models/characters/king.glb',
+}
 
 const CHARACTERS = [
   { url: '/models/characters/soldier.glb', ...soldier, face: ROAD_NODES.west },
@@ -37,141 +45,102 @@ export function Characters() {
   return (
     <group>
       {CHARACTERS.map((item) => (
-        <Suspense key={item.url} fallback={null}>
-          <CharacterError>
-            <Character {...item} />
-          </CharacterError>
-        </Suspense>
+        <Actor key={item.url}>
+          <Standing {...item} />
+        </Actor>
       ))}
       {WALKERS.map((item, index) => (
-        <Suspense key={`${item.url}-${index}`} fallback={null}>
-          <CharacterError>
-            <Walker url={item.url} route={item.route} along={item.along} />
-          </CharacterError>
-        </Suspense>
+        <Actor key={`${item.url}-${index}`}>
+          <Walker url={item.url} route={item.route} along={item.along} />
+        </Actor>
+      ))}
+      {getNature().figures.map((figure) => (
+        <Actor key={`${figure.kind}-${figure.x.toFixed(2)}-${figure.z.toFixed(2)}`}>
+          <Standing url={FIGURE_URL[figure.kind]} x={figure.x} z={figure.z} face={CENTER} />
+        </Actor>
       ))}
     </group>
   )
 }
 
-function Character({ url, x, z, face }: { url: string; x: number; z: number; face: Point }) {
-  const gltf = useGLTF(url)
-  const grounded = useRef(false)
-  // Клип сдвигает таз. Без этого персонаж уходит с места.
-  const scene = gltf.scene as Group & { userData: { rootLocked?: boolean } }
-  lockRoot(scene, gltf.animations)
-  const { actions, mixer } = useAnimations(gltf.animations, gltf.scene)
-  const yaw = Math.PI - Math.atan2(face.x - x, -(face.z - z))
-  const ground = surfaceY(x, z)
-
-  useLayoutEffect(() => {
-    const scene = gltf.scene
-    scene.scale.set(1, 1, 1)
-    scene.position.set(0, 0, 0)
-    scene.rotation.set(0, 0, 0)
-    scene.updateMatrixWorld(true)
-    scene.traverse((obj) => {
-      const mesh = obj as Mesh
-      if (!mesh.isMesh) return
-      mesh.castShadow = true
-      mesh.receiveShadow = true
-      const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
-      for (const material of materials) toneMaterial(material)
-    })
-    const box = new Box3().setFromObject(scene)
-    const size = box.getSize(new Vector3())
-    if (size.y > 0.05) scene.scale.setScalar(TARGET_HEIGHT / size.y)
-  }, [gltf.scene])
-
-  useLayoutEffect(() => {
-    const clip = actions.retarget ?? Object.values(actions)[0]
-    clip?.reset().setLoop(LoopRepeat, Infinity).fadeIn(0.2).play()
-  }, [actions])
-
-  useFrame((_, delta) => {
-    mixer.update(delta)
-    if (grounded.current) return
-    let lowest = Infinity
-    gltf.scene.traverse((obj) => {
-      const mesh = obj as SkinnedMesh
-      if (!mesh.isSkinnedMesh) return
-      for (const bone of mesh.skeleton.bones) {
-        if (!/toe|foot/i.test(bone.name)) continue
-        bone.getWorldPosition(foot)
-        lowest = Math.min(lowest, foot.y)
-      }
-    })
-    if (!Number.isFinite(lowest)) return
-    gltf.scene.position.y += ground - lowest
-    grounded.current = true
-  })
-
+function Actor({ children }: { children: ReactNode }) {
   return (
-    <group position={[x, ground, z]} rotation={[0, yaw, 0]}>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.03, 0]} raycast={() => null}>
-        <circleGeometry args={[0.42, 16]} />
-        <meshBasicMaterial color="#000000" transparent opacity={0.22} depthWrite={false} />
-      </mesh>
-      <primitive object={gltf.scene} />
-    </group>
+    <Suspense fallback={null}>
+      <CharacterError>{children}</CharacterError>
+    </Suspense>
   )
 }
 
-function Walker({ url, route, along }: { url: string; route: Point[]; along: number }) {
+/** Копия фигуры со своим скелетом, поставленная ступнями на ноль. */
+function useActor(url: string): Group {
   const gltf = useGLTF(url)
-  const actor = useMemo(() => clone(gltf.scene) as Group, [gltf.scene])
-  const group = useRef<Group>(null)
-  const grounded = useRef(false)
-  const trip = useRef(startAlong(route, along))
-  lockRoot(gltf.scene, gltf.animations)
+  const actor = useMemo(() => {
+    lockRoot(gltf.scene, gltf.animations)
+    const figure = clone(gltf.scene) as Group
+    prepareActor(figure)
+    return figure
+  }, [gltf])
   const { actions, mixer } = useAnimations(gltf.animations, actor)
 
   useLayoutEffect(() => {
-    prepareActor(actor)
     const clip = actions.retarget ?? Object.values(actions)[0]
     clip?.reset().setLoop(LoopRepeat, Infinity).play()
-  }, [actions, actor])
-
-  useFrame((_, delta) => {
-    mixer.update(delta)
-    const root = group.current
-    if (!root) return
-    const tripState = trip.current
-    if (tripState.pause > 0) {
-      tripState.pause -= delta
-    } else {
-      const target = route[tripState.index]
-      const dx = target.x - tripState.x
-      const dz = target.z - tripState.z
-      const distance = Math.hypot(dx, dz)
-      if (distance < 0.45) {
-        tripState.x = target.x
-        tripState.z = target.z
-        tripState.index = (tripState.index + 1) % route.length
-        tripState.pause = 0.7
-      } else {
-        const step = Math.min(1.55 * delta, distance)
-        tripState.x += (dx / distance) * step
-        tripState.z += (dz / distance) * step
-        root.rotation.y = Math.PI - Math.atan2(dx, -dz)
-      }
-    }
-    const ground = surfaceY(tripState.x, tripState.z)
-    root.position.set(tripState.x, ground, tripState.z)
-    if (grounded.current) return
+    mixer.update(0.001)
+    actor.position.y = 0
+    actor.updateMatrixWorld(true)
+    const base = actor.parent?.getWorldPosition(new Vector3()).y ?? 0
     let lowest = Infinity
     actor.traverse((obj) => {
       const mesh = obj as SkinnedMesh
       if (!mesh.isSkinnedMesh) return
       for (const bone of mesh.skeleton.bones) {
-        if (!/toe|foot/i.test(bone.name)) continue
-        bone.getWorldPosition(foot)
-        lowest = Math.min(lowest, foot.y)
+        if (/toe|foot/i.test(bone.name)) lowest = Math.min(lowest, bone.getWorldPosition(foot).y)
       }
     })
-    if (!Number.isFinite(lowest)) return
-    actor.position.y += ground - lowest
-    grounded.current = true
+    if (Number.isFinite(lowest)) actor.position.y = base - lowest
+  }, [actions, actor, mixer])
+
+  return actor
+}
+
+function Standing({ url, x, z, face }: { url: string; x: number; z: number; face: Point }) {
+  const actor = useActor(url)
+  const yaw = Math.PI - Math.atan2(face.x - x, -(face.z - z))
+  return (
+    <group position={[x, surfaceY(x, z), z]} rotation={[0, yaw, 0]}>
+      <primitive object={actor} />
+    </group>
+  )
+}
+
+function Walker({ url, route, along }: { url: string; route: Point[]; along: number }) {
+  const actor = useActor(url)
+  const group = useRef<Group>(null)
+  const trip = useRef(startAlong(route, along))
+
+  useFrame((_, delta) => {
+    const root = group.current
+    if (!root) return
+    const state = trip.current
+    if (state.pause > 0) {
+      state.pause -= delta
+    } else {
+      const target = route[state.index]
+      const dx = target.x - state.x
+      const dz = target.z - state.z
+      const distance = Math.hypot(dx, dz)
+      if (distance < 0.45) {
+        state.index = (state.index + 1) % route.length
+        state.pause = 0.7
+      } else {
+        const step = Math.min(1.55 * delta, distance)
+        state.x += (dx / distance) * step
+        state.z += (dz / distance) * step
+        const turn = Math.PI - Math.atan2(dx, -dz) - root.rotation.y
+        root.rotation.y += Math.atan2(Math.sin(turn), Math.cos(turn)) * (1 - Math.exp(-6 * delta))
+      }
+    }
+    root.position.set(state.x, surfaceY(state.x, state.z), state.z)
   })
 
   return (
@@ -182,30 +151,23 @@ function Walker({ url, route, along }: { url: string; route: Point[]; along: num
 }
 
 function startAlong(route: Point[], along: number) {
-  const from = Math.min(route.length - 1, Math.max(0, Math.floor(along)))
-  const next = (from + 1) % route.length
-  const t = along - Math.floor(along)
+  const next = 1 % route.length
   return {
     index: next,
     pause: 0,
-    x: route[from].x + (route[next].x - route[from].x) * t,
-    z: route[from].z + (route[next].z - route[from].z) * t,
+    x: route[0].x + (route[next].x - route[0].x) * along,
+    z: route[0].z + (route[next].z - route[0].z) * along,
   }
 }
 
-function lockRoot(scene: Group, clips: AnimationClip[]) {
-  const marked = scene as Group & { userData: { rootLocked?: boolean } }
-  if (marked.userData.rootLocked) return
-  for (const clip of clips) {
-    clip.tracks = clip.tracks.filter((track) => !track.name.startsWith('Hip.position'))
-  }
-  marked.userData.rootLocked = true
+function lockRoot(scene: Object3D, clips: AnimationClip[]) {
+  if (scene.userData.rootLocked) return
+  // Клип сдвигает таз. Без этого персонаж уходит с места.
+  for (const clip of clips) clip.tracks = clip.tracks.filter((track) => !track.name.startsWith('Hip.position'))
+  scene.userData.rootLocked = true
 }
 
 function prepareActor(scene: Group) {
-  scene.scale.set(1, 1, 1)
-  scene.position.set(0, 0, 0)
-  scene.rotation.set(0, 0, 0)
   scene.updateMatrixWorld(true)
   scene.traverse((obj) => {
     const mesh = obj as Mesh
@@ -215,8 +177,7 @@ function prepareActor(scene: Group) {
     const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
     for (const material of materials) toneMaterial(material)
   })
-  const box = new Box3().setFromObject(scene)
-  const size = box.getSize(new Vector3())
+  const size = new Box3().setFromObject(scene).getSize(new Vector3())
   if (size.y > 0.05) scene.scale.setScalar(TARGET_HEIGHT / size.y)
 }
 

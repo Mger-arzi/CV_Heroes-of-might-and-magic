@@ -1,5 +1,5 @@
-import { CanvasTexture, Color, MeshStandardMaterial, RepeatWrapping, SRGBColorSpace } from 'three'
-import { visual } from './motion.ts'
+import { MeshStandardMaterial, type Material, type Texture } from 'three'
+import { LIGHT_GLSL, lightUniforms } from './lighting/sceneLight.ts'
 
 const cache = new Map<string, MeshStandardMaterial>()
 
@@ -8,88 +8,16 @@ export function mat(color: string, roughness = 0.86, metalness = 0.04): MeshStan
   const saved = cache.get(key)
   if (saved) return saved
   const material = new MeshStandardMaterial({ color, roughness, metalness })
+  if (metalness > 0.3) polish(material, 0.9)
   cache.set(key, material)
   return material
 }
 
-export const grassMaterial = new MeshStandardMaterial({
-  vertexColors: true,
-  roughness: 0.96,
-  metalness: 0,
-})
-
-function createBrickMap() {
-  const canvas = document.createElement('canvas')
-  canvas.width = 128
-  canvas.height = 64
-  const ctx = canvas.getContext('2d')
-  if (!ctx) return null
-  ctx.fillStyle = '#6a7078'
-  ctx.fillRect(0, 0, 128, 64)
-  ctx.fillStyle = '#c5c9ce'
-  const mortar = 5
-  const brickW = 64
-  const brickH = 32
-  for (let row = 0; row < 2; row += 1) {
-    const offset = row * brickW * 0.5
-    for (let col = -1; col < 3; col += 1) {
-      ctx.fillRect(col * brickW + offset + mortar / 2, row * brickH + mortar / 2, brickW - mortar, brickH - mortar)
-    }
-  }
-  const texture = new CanvasTexture(canvas)
-  texture.wrapS = RepeatWrapping
-  texture.wrapT = RepeatWrapping
-  texture.colorSpace = SRGBColorSpace
-  texture.anisotropy = 8
-  texture.needsUpdate = true
-  return texture
-}
-
-function roadSurface() {
-  return new MeshStandardMaterial({
-    color: '#f2f3f4',
-    map: brickMap,
-    roughness: 0.94,
-    metalness: 0,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
-  })
-}
-
-function roadEdge(color: string) {
-  return new MeshStandardMaterial({
-    color,
-    roughness: 1,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
-  })
-}
-
-const brickMap = createBrickMap()
-
-export const dirtMaterial = roadSurface()
-export const pathMaterial = roadSurface()
-export const stoneRoadMaterial = roadSurface()
-
-export const dirtEdgeMaterial = roadEdge('#4e545c')
-export const pathEdgeMaterial = roadEdge('#454b52')
-export const stoneEdgeMaterial = roadEdge('#3e444b')
-
 export const windowMaterial = new MeshStandardMaterial({
-  color: '#ffd7ae',
-  emissive: '#ff9a3c',
-  emissiveIntensity: 0.25,
+  color: '#33291f',
+  emissive: '#ffa040',
+  emissiveIntensity: 0,
   roughness: 0.4,
-})
-
-export const crystalMaterial = new MeshStandardMaterial({
-  color: '#9aebff',
-  emissive: '#3ec8ff',
-  emissiveIntensity: 0.7,
-  roughness: 0.2,
-  metalness: 0.15,
 })
 
 export const lanternMaterial = new MeshStandardMaterial({
@@ -99,55 +27,78 @@ export const lanternMaterial = new MeshStandardMaterial({
   roughness: 0.35,
 })
 
-export const waterUniforms = {
-  uTime: visual.time,
-  uShallow: { value: new Color('#3d86e0') },
-  uDeep: { value: new Color('#164a9c') },
+interface SceneLook {
+  /** Сила ветра. Качание растёт с высотой, соседние экземпляры качаются вразнобой. */
+  wind?: number
+  /** Своя правка цвета до освещения. */
+  color?: string
+  /** Листва: просвечивает против солнца, а снизу темнее. */
+  leafy?: boolean
 }
 
-export const canopyMaterial = new MeshStandardMaterial({
-  color: '#3f7a3b',
-  roughness: 0.9,
-})
-
-export const pineMaterial = new MeshStandardMaterial({
-  color: '#2f6840',
-  roughness: 0.88,
-})
-
-export const trunkMaterial = new MeshStandardMaterial({
-  color: '#6b4a32',
-  roughness: 0.95,
-})
-
-export const bushMaterial = new MeshStandardMaterial({
-  color: '#4d7c3a',
-  roughness: 0.95,
-})
-
-function addWind(material: MeshStandardMaterial) {
+/** Вписывает материал в сцену: по нему идут тени облаков, а у земли его греют фонари. */
+export function blend(material: Material, { wind = 0, color = '', leafy = false }: SceneLook = {}) {
+  material.customProgramCacheKey = () => `scene-${wind}-${color.length}-${leafy}`
   material.onBeforeCompile = (shader) => {
-    shader.uniforms.uTime = visual.time
-    shader.vertexShader = shader.vertexShader.replace(
-      '#include <common>',
-      '#include <common>\nuniform float uTime;',
-    )
-    shader.vertexShader = shader.vertexShader.replace(
-      '#include <begin_vertex>',
-      `#include <begin_vertex>
-      float sway = sin(uTime * 1.3 + position.y * 1.4) * 0.045 * position.y;
-      transformed.x += sway;
-      transformed.z += cos(uTime + position.y) * 0.03 * position.y;`,
-    )
+    Object.assign(shader.uniforms, lightUniforms)
+    const sway = `
+      float windPhase = 0.0;
+      #ifdef USE_INSTANCING
+        windPhase = instanceMatrix[3].x * 0.35 + instanceMatrix[3].z * 0.27;
+      #endif
+      float bend = position.y * ${wind.toFixed(3)};
+      transformed.x += sin(uTime * 1.3 + windPhase) * bend;
+      transformed.z += cos(uTime * 0.9 + windPhase * 1.4) * bend * 0.6;`
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform float uTime;\nvarying vec3 vPlace;\nvarying float vFacing;')
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+      ${wind ? sway : ''}
+      vec4 placed = vec4(transformed, 1.0);
+      #ifdef USE_INSTANCING
+        placed = instanceMatrix * placed;
+      #endif
+      vPlace = (modelMatrix * placed).xyz;
+      vFacing = normal.y;`,
+      )
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\n${LIGHT_GLSL}\nvarying vec3 vPlace;\nvarying float vFacing;`)
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        ${color}
+        diffuseColor.rgb *= cloudAt(vPlace.xz);
+        ${leafy ? 'diffuseColor.rgb *= mix(0.66, 1.14, vFacing * 0.5 + 0.5);' : ''}`,
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+        totalEmissiveRadiance += (diffuseColor.rgb + 0.01) * vec3(1.0, 0.52, 0.2) * lampsAt(vPlace.xz).r * uNight * 1.3 * smoothstep(4.5, 0.0, vPlace.y);
+        ${leafy ? 'float through = max(dot(normalize(vPlace - cameraPosition), uSunDir), 0.0);\ntotalEmissiveRadiance += diffuseColor.rgb * uSunColor * (0.05 + through * through * 0.7);' : ''}`,
+      )
   }
 }
 
-addWind(canopyMaterial)
-addWind(pineMaterial)
-addWind(bushMaterial)
+const polished: { material: MeshStandardMaterial; shine: number }[] = []
+
+/** Сталь и золото отражают небо сильнее остальной сцены. */
+export function polish(material: MeshStandardMaterial, shine = 1) {
+  polished.push({ material, shine })
+}
+
+/** Подаёт полированным материалам карту неба. Ночью отражения почти гаснут. */
+export function syncShine(sky: Texture | null, night: number) {
+  for (const item of polished) {
+    if (item.material.envMap !== sky) {
+      item.material.envMap = sky
+      item.material.needsUpdate = true
+    }
+    item.material.envMapIntensity = item.shine * (1 - night * 0.72)
+  }
+}
 
 export function syncGlow(night: number) {
-  windowMaterial.emissiveIntensity = 0.15 + night * 1.25
-  crystalMaterial.emissiveIntensity = 0.35 + night * 1.4
-  lanternMaterial.emissiveIntensity = 0.15 + night * 1.7
+  windowMaterial.emissiveIntensity = Math.max(0, night - 0.12) * 3.4
+  lanternMaterial.emissiveIntensity = 0.2 + night * 4.2
 }

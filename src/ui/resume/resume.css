@@ -1,0 +1,180 @@
+/* Свиток на столе: светлый лист для чтения и печати, рамка та же, что в королевстве. */
+.resume-view {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  background: #1a2118;
+  scrollbar-color: var(--gold-deep) transparent;
+}
+
+.resume-bar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px max(16px, calc(50% - 430px));
+  background: #1a2118;
+  border-bottom: 1px solid var(--gold-deep);
+}
+
+.resume-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.resume {
+  box-sizing: border-box;
+  max-width: 860px;
+  margin: 28px auto 56px;
+  padding: 52px 60px 60px;
+  color: #2a2118;
+  background: #f7efdc;
+  border-top: 4px solid var(--gold);
+  font-size: 17px;
+  line-height: 1.55;
+}
+
+.resume h1 {
+  font-size: 46px;
+  line-height: 1.08;
+  color: #3a1d12;
+}
+
+.resume h2 {
+  margin: 44px 0 18px;
+  padding-bottom: 8px;
+  font-size: 25px;
+  color: #7d1f22;
+  border-bottom: 1px solid #c9ad74;
+}
+
+.resume h3 {
+  font-size: 19px;
+  color: #3a1d12;
+}
+
+.resume p {
+  margin: 6px 0;
+  max-width: 66ch;
+}
+
+.resume a {
+  color: #7d1f22;
+  text-underline-offset: 3px;
+}
+
+.resume a:focus-visible {
+  outline: 2px solid #7d1f22;
+}
+
+.resume .resume-role {
+  margin-top: 8px;
+  font-size: 21px;
+  color: #6a4a22;
+}
+
+.resume .resume-lead {
+  margin-top: 16px;
+  font-size: 19px;
+}
+
+.resume-meta {
+  color: #6b5637;
+}
+
+.resume-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 24px;
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.resume-projects {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 28px 40px;
+}
+
+.resume-projects img {
+  width: 100%;
+  margin-bottom: 12px;
+  border: 1px solid #c9ad74;
+}
+
+.resume-projects section h3 {
+  margin-top: 10px;
+  font-size: 16px;
+}
+
+.resume-project-links {
+  display: flex;
+  gap: 18px;
+}
+
+.resume-job {
+  display: grid;
+  grid-template-columns: 172px 1fr;
+  gap: 24px;
+}
+
+.resume-job + .resume-job {
+  margin-top: 26px;
+}
+
+.resume-job .resume-meta {
+  margin: 2px 0 0;
+}
+
+.resume-job ul {
+  margin: 8px 0 0;
+  padding-left: 20px;
+}
+
+.resume-company {
+  color: #6a4a22;
+}
+
+.resume-skills {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+}
+
+.resume-skills div {
+  display: grid;
+  grid-template-columns: 172px 1fr;
+  gap: 24px;
+}
+
+.resume-skills dt {
+  color: #6b5637;
+}
+
+.resume-skills dd {
+  margin: 0;
+}
+
+@media (max-width: 700px) {
+  .resume { margin: 0; padding: 32px 22px 48px; }
+  .resume h1 { font-size: 36px; }
+  .resume-job, .resume-skills div { grid-template-columns: 1fr; gap: 2px; }
+  .resume-bar .game-btn { padding: 8px 12px; font-size: 15px; }
+}
+
+@media print {
+  @page { margin: 16mm; }
+  html, body, #root { height: auto; min-height: 0; }
+  body { overflow: visible; background: #fff; }
+  .resume-view { position: static; overflow: visible; background: #fff; }
+  .resume-bar { display: none; }
+  .resume { max-width: none; margin: 0; padding: 0; background: #fff; border: 0; font-size: 11pt; }
+  .resume h1 { font-size: 26pt; }
+  .resume h2 { margin-top: 20pt; font-size: 15pt; break-after: avoid; }
+  .resume h3 { font-size: 12pt; }
+  .resume article { break-inside: avoid; }
+}

@@ -1,137 +1,107 @@
-import { Component, Suspense, useLayoutEffect, useRef, type ReactNode } from 'react'
+import { Component, Suspense, useMemo, useRef, type ReactNode } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { useAnimations, useGLTF } from '@react-three/drei'
-import { Box3, LoopRepeat, Matrix4, Mesh, Vector3, type Group, type Material } from 'three'
+import { useGLTF } from '@react-three/drei'
+import type { Group, Mesh } from 'three'
 import { assetFiles } from '../../config/assets.ts'
-import type { HeroAnim } from '../../types/game.ts'
+import { clamp, lerp, smoothstep } from '../math.ts'
+import { useGameStore } from '../../store/gameStore.ts'
+import { introSalute } from '../intro.ts'
 import { motion } from '../motion.ts'
+import { surfaceY } from '../world/height.ts'
 import { ProceduralHero } from './Hero.tsx'
-import { RiderFigure } from './RiderFigure.tsx'
+import { HoofDust } from './HoofDust.tsx'
+import { createMountedKnight } from './mountedKnight.ts'
+import { CRUISE_SPEED } from './steering.ts'
 
-const TARGET_HEIGHT = 2.35
-const seat = new Vector3()
+/** Длина полного шага в клипах коня, измерена по копытам. Темп считается из неё, чтобы ноги не скользили. */
+const WALK_STRIDE = 1.35
+const GALLOP_STRIDE = 2.5
 
-const CLIP_HINTS: Record<HeroAnim, string[]> = {
-  idle: ['idle'],
-  walk: ['walk'],
-  trot: ['walk'],
-  gallop: ['gallop'],
-  turn: ['idle'],
-  stop: ['idle'],
-}
-
-if (assetFiles.heroModel) useGLTF.preload(assetFiles.heroModel)
+if (assetFiles.horseModel) useGLTF.preload(assetFiles.horseModel)
+if (assetFiles.knightModel) useGLTF.preload(assetFiles.knightModel)
 
 export function Hero() {
-  if (!assetFiles.heroModel) return <ProceduralHero />
+  const fallback = <ProceduralHero />
+  if (!assetFiles.horseModel || !assetFiles.knightModel) return fallback
   return (
-    <Suspense fallback={<ProceduralHero />}>
-      <HeroModelError fallback={<ProceduralHero />}>
-        <ExternalHero />
+    <Suspense fallback={fallback}>
+      <HeroModelError fallback={fallback}>
+        <MountedKnight />
+        <HoofDust />
       </HeroModelError>
     </Suspense>
   )
 }
 
-function ExternalHero() {
-  const gltf = useGLTF(assetFiles.heroModel)
+function MountedKnight() {
+  const horse = useGLTF(assetFiles.horseModel)
+  const knight = useGLTF(assetFiles.knightModel)
+  const hero = useMemo(() => createMountedKnight(horse, knight), [horse, knight])
   const root = useRef<Group>(null)
-  const rider = useRef<Group>(null)
-  const { actions, mixer } = useAnimations(gltf.animations, gltf.scene)
-  const current = useRef('')
+  const ring = useRef<Mesh>(null)
+  const pose = useRef({ walk: 0, gallop: 0, phase: 0, pitch: 0, roll: 0, bank: 0, wind: 0, speed: 0, lean: 0 })
 
-  useLayoutEffect(() => {
-    for (const action of Object.values(actions)) action?.stop()
-  }, [actions])
-
-  useLayoutEffect(() => {
-    const scene = gltf.scene
-    scene.scale.set(1, 1, 1)
-    scene.position.set(0, 0, 0)
-    scene.rotation.set(0, 0, 0)
-    scene.parent?.updateWorldMatrix(true, false)
-    scene.updateMatrixWorld(true)
-    scene.traverse((obj) => {
-      const mesh = obj as Mesh
-      if (!mesh.isMesh) return
-      mesh.castShadow = true
-      mesh.receiveShadow = true
-      const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
-      for (const material of materials) soften(material)
-    })
-    const box = new Box3().setFromObject(scene)
-    if (scene.parent) box.applyMatrix4(new Matrix4().copy(scene.parent.matrixWorld).invert())
-    const size = box.getSize(new Vector3())
-    const center = box.getCenter(new Vector3())
-    const scale = size.y > 0.05 ? TARGET_HEIGHT / size.y : 1
-    scene.scale.setScalar(scale)
-    scene.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale)
-  }, [gltf.scene])
-
-  useFrame((_, delta) => {
+  useFrame((state, frameDelta) => {
     const group = root.current
     if (!group) return
-    const moving = motion.speed > 0.35
-    const gallop = motion.anim === 'gallop' && moving
-    group.position.set(motion.x, motion.y, motion.z)
-    group.rotation.y = Math.PI - motion.yaw
-    gltf.scene.rotation.x = 0
-    if (gltf.animations.length > 0) mixer.update(delta)
+    const delta = Math.min(frameDelta, 0.05)
+    const now = pose.current
+    const scale = assetFiles.heroScale
+    const ease = (rate: number) => 1 - Math.exp(-rate * delta)
 
-    const saddle = gltf.scene.getObjectByName('Torso2')
-    if (saddle && rider.current) {
-      saddle.getWorldPosition(seat)
-      group.worldToLocal(seat)
-      rider.current.position.set(seat.x, seat.y + 0.47, seat.z + 0.02)
-      rider.current.rotation.set(gallop ? 0.22 : 0.08, 0, 0)
-    }
+    // На развороте на месте конь переступает ногами.
+    const pace = Math.max(motion.speed, Math.abs(motion.turn) * 0.75)
+    const gallop = smoothstep(2.8, 5.4, pace)
+    const walk = smoothstep(0.05, 0.8, pace) * (1 - gallop)
+    now.walk += (walk - now.walk) * ease(9)
+    now.gallop += (gallop - now.gallop) * ease(9)
+    now.phase = (now.phase + (pace * delta) / (lerp(WALK_STRIDE, GALLOP_STRIDE, now.gallop) * scale)) % 1
 
-    const next = pickClip(Object.keys(actions), motion.speed < 0.3 ? 'idle' : motion.anim)
-    if (next !== current.current) {
-      if (current.current) actions[current.current]?.fadeOut(0.18)
-      const action = next ? actions[next] : null
-      action?.reset().setLoop(LoopRepeat, Infinity).fadeIn(0.18).play()
-      current.current = next ?? ''
-    }
-    const playing = current.current ? actions[current.current] : null
-    if (playing) {
-      const running = motion.anim === 'gallop' || motion.anim === 'trot' || motion.anim === 'walk'
-      playing.timeScale = running ? Math.max(0.65, Math.min(1.6, motion.speed / 5.2)) : 1
-    }
+    const reach = 0.95 * scale
+    const forwardX = Math.sin(motion.yaw)
+    const forwardZ = -Math.cos(motion.yaw)
+    const rise =
+      surfaceY(motion.x + forwardX * reach, motion.z + forwardZ * reach) -
+      surfaceY(motion.x - forwardX * reach, motion.z - forwardZ * reach)
+    const tilt =
+      surfaceY(motion.x - forwardZ * 0.4, motion.z + forwardX * 0.4) -
+      surfaceY(motion.x + forwardZ * 0.4, motion.z - forwardX * 0.4)
+    now.pitch += (clamp(Math.atan2(rise, reach * 2), -0.4, 0.4) - now.pitch) * ease(8)
+    now.roll += (clamp(Math.atan2(tilt, 0.8) * 0.4, -0.14, 0.14) - now.roll) * ease(8)
+    now.bank += (clamp(motion.turn * motion.speed * 0.02, -0.17, 0.17) - now.bank) * ease(6)
+
+    const change = delta > 0 ? (motion.speed - now.speed) / delta : 0
+    now.speed = motion.speed
+    const drive = motion.speed / CRUISE_SPEED
+    now.wind += (drive - now.wind) * ease(3)
+    now.lean += (drive * 0.2 + clamp(change * 0.018, -0.12, 0.1) - now.pitch * 0.5 - now.lean) * ease(6)
+
+    group.position.set(motion.x, motion.y - 0.06, motion.z)
+    group.rotation.set(-now.pitch, Math.PI - motion.yaw, now.roll + now.bank, 'YXZ')
+    hero.update({
+      walk: now.walk,
+      gallop: now.gallop,
+      phase: now.phase,
+      delta,
+      time: state.clock.elapsedTime,
+      wind: now.wind,
+      lean: now.lean,
+      bank: now.bank * 0.5,
+      salute: useGameStore.getState().phase === 'intro' ? introSalute() : 0,
+    })
+    // Игровой круг под конём на крупном плане лишний.
+    if (ring.current) ring.current.visible = useGameStore.getState().phase === 'playing'
   })
 
   return (
     <group ref={root} scale={assetFiles.heroScale}>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.03, 0]} raycast={() => null}>
-        <circleGeometry args={[1.45, 28]} />
-        <meshBasicMaterial color="#f0d48a" transparent opacity={0.42} depthWrite={false} />
+      <mesh ref={ring} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.1, 0]} raycast={() => null}>
+        <ringGeometry args={[1.42, 1.58, 40]} />
+        <meshBasicMaterial color="#ffe7a3" transparent opacity={0.6} depthWrite={false} polygonOffset polygonOffsetFactor={-30} polygonOffsetUnits={-60} />
       </mesh>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.045, 0]} raycast={() => null}>
-        <ringGeometry args={[1.45, 1.72, 32]} />
-        <meshBasicMaterial color="#ffe7a3" transparent opacity={0.95} depthWrite={false} />
-      </mesh>
-      <primitive object={gltf.scene} />
-      <group ref={rider}>
-        <RiderFigure />
-      </group>
+      <primitive object={hero.group} />
     </group>
   )
-}
-
-function soften(material: Material) {
-  if (!('metalness' in material) || !('roughness' in material)) return
-  const shaded = material as Material & { metalness: number; roughness: number }
-  shaded.metalness = 0.04
-  shaded.roughness = 0.82
-}
-
-function pickClip(names: string[], anim: HeroAnim): string | null {
-  const hints = CLIP_HINTS[anim]
-  for (const hint of hints) {
-    const found = names.find((name) => name.split('|').pop()?.toLowerCase() === hint)
-    if (found) return found
-  }
-  return null
 }
 
 class HeroModelError extends Component<{ children: ReactNode; fallback: ReactNode }, { failed: boolean }> {

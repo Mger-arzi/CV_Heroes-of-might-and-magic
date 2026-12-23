@@ -1,5 +1,11 @@
 export type GamePhase = 'loading' | 'ready' | 'intro' | 'playing'
 
+export type AppView = 'game' | 'resume'
+
+export type HudPanel = 'chronicle' | 'time' | 'settings' | 'help'
+
+export type GraphicsLevel = 'ultra' | 'high' | 'medium' | 'low'
+
 export type TimeOfDay = 'morning' | 'day' | 'evening' | 'night'
 
 export type TimeMode = 'auto' | 'manual'
