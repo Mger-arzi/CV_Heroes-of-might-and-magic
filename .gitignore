@@ -22,3 +22,12 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Служебные файлы инструментов
+/.claude/
+/capture/
+/inbox/
+/investigation.cany/
+/craft.json
+/feed.json
+/usage.json
