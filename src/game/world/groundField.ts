@@ -16,7 +16,7 @@ const YARDS: [number, number, number][] = [
   ...CASTLES.map((item): [number, number, number] => [item.position.x, item.position.z, ((item.size ?? 11) / 11) * 6.9]),
   ...SITES.map((item): [number, number, number] => [item.position.x, item.position.z, item.size * 0.5]),
   ...LANDMARKS.map((item): [number, number, number] => [item.x, item.z, 1.7]),
-  ...HOUSES.map((item): [number, number, number] => [item.x, item.z, 1.75]),
+  ...HOUSES.map((item): [number, number, number] => [item.x, item.z, item.kind === 'tavern' ? 2.6 : 1.75]),
 ]
 
 function yardDistance(x: number, z: number): number {
@@ -90,7 +90,7 @@ function occluders(): [number, number, number, number][] {
     ...nature.bushes.map((item): [number, number, number, number] => [item.x, item.z, 1.1 * item.scale, 0.6]),
     ...nature.rocks.map((item): [number, number, number, number] => [item.x, item.z, 1.2 * item.scale, 0.5]),
     ...roadLanterns().map((item): [number, number, number, number] => [item.x, item.z, 0.7, 0.5]),
-    ...HOUSES.map((item): [number, number, number, number] => [item.x, item.z, 2.7, 0.9]),
+    ...HOUSES.map((item): [number, number, number, number] => [item.x, item.z, item.kind === 'tavern' ? 3.3 : 2.7, 0.9]),
     ...LANDMARKS.map((item): [number, number, number, number] => [item.x, item.z, 2.5, 0.75]),
     ...SITES.map((item): [number, number, number, number] => [item.position.x, item.position.z, item.size * 0.62, 0.9]),
     ...CASTLES.map((item): [number, number, number, number] => [item.position.x, item.position.z, (item.size ?? 11) * 0.78, 0.95]),

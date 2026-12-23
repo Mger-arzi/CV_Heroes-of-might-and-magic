@@ -13,7 +13,7 @@ export const portfolioData: PortfolioData = {
     title: L('Королевство кода', 'Kingdom of Code'),
     slogan: L('Каждое большое дело начинается с приключения.', 'Every great project begins with an adventure.'),
     loadingText: L('Загрузка королевства', 'Loading the Kingdom'),
-    heroName: L('Мгер Арзикян', 'Mger Arzikyan'),
+    heroName: L('Путник', 'Traveller'),
     meta: L(
       'Королевство кода — интерактивное портфолио в жанре фэнтези.',
       'Kingdom of Code — an interactive fantasy portfolio.',

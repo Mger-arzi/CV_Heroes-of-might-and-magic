@@ -7,8 +7,8 @@ const ROOFS: Record<string, string> = {
   sand: '#d09a34',
   ivory: '#b5343a',
   experience: '#2f8a96',
-  skills: '#d0503a',
-  contact: '#7d6a58',
+  skills: '#7a55b8',
+  contact: '#d9812f',
 }
 
 /** Значок места: рисунок, отметка о посещении и пульсирующий круг, если здесь ещё не были. */

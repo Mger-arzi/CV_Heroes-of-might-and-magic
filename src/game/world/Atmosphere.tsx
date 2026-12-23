@@ -16,6 +16,7 @@ import { mulberry32, smoothstep } from '../math.ts'
 import { motion, visual } from '../motion.ts'
 import { surfaceY } from './height.ts'
 import { useKit } from './kit.ts'
+import { TAVERN_CHIMNEY } from './tavernShape.ts'
 
 /** Дым, пыльца, светлячки и облака. Всё считает видеокарта по общему времени. */
 export function Atmosphere() {
@@ -39,7 +40,7 @@ function Smoke() {
     const sources: [number, number, number, number][] = HOUSES.filter((house) => house.kind !== 'watermill').map((house) => {
       const yaw = Math.atan2(house.face.x - house.x, house.face.z - house.z)
       // Труба стоит у задней стены дома.
-      const [side, top, front] = house.kind === 'manor' ? [0.29, 3.15, -0.9] : [0, 2.3, -0.87]
+      const [side, top, front] = house.kind === 'tavern' ? TAVERN_CHIMNEY : house.kind === 'manor' ? [0.29, 3.15, -0.9] : [0, 2.3, -0.87]
       const x = house.x + Math.cos(yaw) * side + Math.sin(yaw) * front
       const z = house.z - Math.sin(yaw) * side + Math.cos(yaw) * front
       return [x, surfaceY(house.x, house.z) + top, z, 0.7]

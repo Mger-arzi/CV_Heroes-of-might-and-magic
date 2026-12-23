@@ -8,7 +8,8 @@ import { motion } from '../motion.ts'
 import { useGameStore } from '../../store/gameStore.ts'
 import { surfaceY } from '../world/height.ts'
 import { MapLabel } from '../../ui/MapLabel.tsx'
-import { GlbCastle } from './GlbCastle.tsx'
+import { BuiltCastle } from './BuiltCastle.tsx'
+import { BUILT } from './builtCastles.ts'
 
 const BASE_WIDTH = 11
 const LABEL_Y = 8.2
@@ -34,6 +35,7 @@ function Castle({ castle }: { castle: CastleConfig }) {
   const yaw = Math.atan2(castle.approach.x - castle.position.x, castle.approach.z - castle.position.z)
   const y = surfaceY(castle.position.x, castle.position.z)
   const fit = (castle.size ?? BASE_WIDTH) / BASE_WIDTH
+  const built = BUILT[castle.style]
 
   useFrame((state) => {
     const distance = Math.hypot(motion.x - castle.approach.x, motion.z - castle.approach.z)
@@ -72,12 +74,12 @@ function Castle({ castle }: { castle: CastleConfig }) {
           }
         }}
       >
-        <GlbCastle style={castle.style} width={castle.size} />
+        <BuiltCastle config={built} />
         <mesh position={[0, 5.5 * fit, 0]}>
           <cylinderGeometry args={[5.4 * fit, 5.4 * fit, 12 * fit, 8]} />
           <meshBasicMaterial transparent opacity={0} depthWrite={false} />
         </mesh>
-        <MapLabel place={castle} height={LABEL_Y * fit} />
+        <MapLabel place={castle} height={built.label ?? LABEL_Y * fit} />
       </group>
       <mesh
         ref={ring}

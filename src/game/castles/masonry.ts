@@ -1,0 +1,619 @@
+import { BoxGeometry, Color, ConeGeometry, CylinderGeometry, ExtrudeGeometry, Float32BufferAttribute, IcosahedronGeometry, LatheGeometry, Quaternion, Shape, TorusGeometry, Vector2, Vector3, type BufferGeometry } from 'three'
+import { mulberry32 } from '../math.ts'
+import type { InstanceItem } from '../world/scatter.ts'
+import { joined, tinted } from '../world/shapes.ts'
+
+/** Насколько стены уходят под землю: участки замков лежат на склонах. */
+const DEEP = 2
+const OAK = '#5b3d25'
+const OAK_DARK = '#3f2919'
+const IRON = '#3b3734'
+const GOLD = '#e3b548'
+const SHINGLE = ['#b9854a', '#a97540', '#c69356', '#9b6a38']
+const LOGS = ['#8f6539', '#7f5730', '#9a6f42', '#755029']
+/** Доски срубов и деревянных домов. */
+export const PLANKS = ['#94683d', '#855b33', '#a07346', '#7a522d']
+
+export interface Palette {
+  stones: string[]
+  roofs: string[]
+  /** Карнизы и зубцы: сверху и снизу. */
+  trim: [string, string]
+  /** Консоли, парапеты, контрфорсы. */
+  mid: [string, string]
+  /** Цоколь у земли. */
+  plinth: [string, string]
+}
+
+export const GREY_STONE: Pick<Palette, 'trim' | 'mid' | 'plinth'> = { trim: ['#d0c5af', '#a79d8a'], mid: ['#b5ab98', '#8f8574'], plinth: ['#8f8676', '#6d6557'] }
+
+export interface Pennant {
+  x: number
+  y: number
+  z: number
+}
+
+/** Готовый замок: одна склеенная фигура и списки того, что светится или колышется. */
+export interface CastlePlan {
+  body: BufferGeometry
+  lamps: BufferGeometry
+  glass: BufferGeometry | null
+  /** Полированное золото: купола и их шпили. */
+  gold: BufferGeometry | null
+  windows: InstanceItem[]
+  pennants: Pennant[]
+}
+
+type Spot = [number, number, number]
+type Flat = [number, number]
+
+export interface TowerOptions {
+  radius: number
+  height: number
+  /** Высота шатра. Без неё у башни открытая площадка с зубцами. */
+  roof?: number
+  /** Окна: [направление в градусах, высота]. 0 смотрит вперёд, 90 — вправо. */
+  windows?: Flat[]
+  pennant?: boolean
+  sides?: number
+  /** Откуда начинается башня. Если не с земли, снизу у неё каменный конус. */
+  from?: number
+}
+
+export interface WallOptions {
+  height: number
+  thick?: number
+  /** Сторона, где враг: зубцы стоят по ней. */
+  outward: Flat
+}
+
+/** Набор каменщика. Детали складываются в общий список и в конце склеиваются. */
+export class Mason {
+  private readonly parts: BufferGeometry[] = []
+  private readonly lampParts: BufferGeometry[] = []
+  private readonly glassParts: BufferGeometry[] = []
+  private readonly goldParts: BufferGeometry[] = []
+  private windows: InstanceItem[] = []
+  private pennants: Pennant[] = []
+  private readonly rand: () => number
+  private readonly palette: Palette
+
+  constructor(palette: Palette, seed: number) {
+    this.palette = palette
+    this.rand = mulberry32(seed)
+  }
+
+  finish(): CastlePlan {
+    const some = (list: BufferGeometry[]) => (list.length ? joined(list) : null)
+    return { body: joined(this.parts), lamps: joined(this.lampParts), glass: some(this.glassParts), gold: some(this.goldParts), windows: this.windows, pennants: this.pennants }
+  }
+
+  /** Ставит всё, что построит `draw`, в точку с поворотом. Внутри `draw` координаты местные. */
+  place(x: number, z: number, turn: number, draw: () => void, y = 0) {
+    const lists = [this.parts, this.lampParts, this.glassParts, this.goldParts]
+    const marks = lists.map((list) => list.length)
+    const [windows, pennants] = [this.windows, this.pennants]
+    this.windows = []
+    this.pennants = []
+    draw()
+    lists.forEach((list, i) => list.slice(marks[i]).forEach((part) => part.rotateY(turn).translate(x, y, z)))
+    const move = <T extends { x: number; y: number; z: number }>(item: T): T => ({ ...item, x: x + Math.cos(turn) * item.x + Math.sin(turn) * item.z, y: y + item.y, z: z - Math.sin(turn) * item.x + Math.cos(turn) * item.z })
+    this.windows = [...windows, ...this.windows.map((item) => ({ ...move(item), rot: item.rot + turn }))]
+    this.pennants = [...pennants, ...this.pennants.map(move)]
+  }
+
+  /** Брус или столб между двумя точками. */
+  strut(from: Spot, to: Spot, thick: number, top = OAK, bottom = OAK_DARK, sides = 4) {
+    const a = new Vector3(...from)
+    const line = new Vector3(...to).sub(a)
+    const part = new CylinderGeometry(thick * 0.6, thick * 0.66, line.length(), sides)
+    part.applyQuaternion(new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), line.clone().normalize()))
+    a.addScaledVector(line, 0.5)
+    this.add(part.translate(a.x, a.y, a.z), top, bottom)
+  }
+
+  add(part: BufferGeometry, top: string, bottom = top) {
+    this.parts.push(tinted(part, top, bottom))
+  }
+
+  box(size: Spot, at: Spot, top: string, bottom = top, turn = 0) {
+    this.add(new BoxGeometry(...size).rotateY(turn).translate(...at), top, bottom)
+  }
+
+  private pick(list: string[]) {
+    return list[Math.floor(this.rand() * list.length)]
+  }
+
+  /** Красит каждый прямоугольник сетки в свой оттенок: получаются отдельные камни или ряды черепицы. Внизу темнее. */
+  private mottled(source: BufferGeometry, colors: string[], shade = 0) {
+    const geometry = source.index ? source.toNonIndexed() : source
+    geometry.deleteAttribute('uv')
+    const position = geometry.getAttribute('position')
+    const values: number[] = []
+    const color = new Color()
+    for (let i = 0; i < position.count; i += 1) {
+      if (i % 6 === 0) color.set(this.pick(colors))
+      const depth = shade ? 1 - shade * Math.max(0, 1 - Math.max(0, position.getY(i)) / 2.6) : 1
+      values.push(color.r * depth, color.g * depth, color.b * depth)
+    }
+    geometry.setAttribute('color', new Float32BufferAttribute(values, 3))
+    this.parts.push(geometry)
+  }
+
+  /** Блок с кладкой. `at` — середина основания. С другими красками это доски или штукатурка. */
+  block(size: Spot, at: Spot, turn = 0, colors = this.palette.stones, cell: Flat = [0.74, 0.42]) {
+    const [w, h, d] = size
+    const cells = (value: number, step: number) => Math.max(1, Math.round(value / step))
+    this.mottled(new BoxGeometry(w, h, d, cells(w, cell[0]), cells(h, cell[1]), d < 1 ? 1 : cells(d, cell[0])).rotateY(turn).translate(at[0], at[1] + h / 2, at[2]), colors, 0.24)
+  }
+
+  /** Мощёный двор вровень с порогом. Закрывает склон и воду внутри стен. */
+  court(from: Flat, to: Flat, colors = ['#8f8778', '#9a9283', '#857d6f', '#a39b8b']) {
+    const w = to[0] - from[0]
+    const d = to[1] - from[1]
+    this.mottled(
+      new BoxGeometry(w, DEEP, d, Math.round(w / 0.6), 1, Math.round(d / 0.6)).translate((from[0] + to[0]) / 2, 0.05 - DEEP / 2, (from[1] + to[1]) / 2),
+      colors,
+    )
+  }
+
+  /** Крепостная стена с цоколем, карнизом, боевым ходом и зубцами. */
+  wall(from: Flat, to: Flat, { height, thick = 0.9, outward }: WallOptions) {
+    const length = Math.hypot(to[0] - from[0], to[1] - from[1])
+    const x = (from[0] + to[0]) / 2
+    const z = (from[1] + to[1]) / 2
+    const turn = Math.atan2(outward[0], outward[1])
+    const side = (along: number, out: number): Flat => [x + Math.cos(turn) * along + Math.sin(turn) * out, z - Math.sin(turn) * along + Math.cos(turn) * out]
+    const put = (size: Spot, along: number, y: number, out: number, top: string, bottom = top) => {
+      const [px, pz] = side(along, out)
+      this.box(size, [px, y, pz], top, bottom, turn)
+    }
+    this.block([length, height, thick], [x, 0, z], turn)
+    put([length, DEEP + 0.42, thick + 0.26], 0, (0.42 - DEEP) / 2, 0, ...this.palette.plinth)
+    put([length, 0.13, thick + 0.2], 0, height - 0.04, 0, ...this.palette.trim)
+    put([length, 0.05, thick - 0.3], 0, height + 0.05, 0, '#a98f69')
+    put([length, 0.26, 0.2], 0, height + 0.15, thick / 2, ...this.palette.mid)
+    put([length, 0.2, 0.12], 0, height + 0.12, -thick / 2, ...this.palette.mid)
+    const count = Math.max(1, Math.round(length / 0.66))
+    for (let i = 0; i < count; i += 1) {
+      const along = -length / 2 + ((i + 0.5) * length) / count
+      put([0.38, 0.4, 0.24], along, height + 0.46, thick / 2, ...this.palette.trim)
+      // Бойница под каждым вторым зубцом.
+      if (i % 2) put([0.09, 0.5, 0.05], along, height * 0.62, thick / 2 + 0.005, '#2b2622')
+    }
+    // Контрфорсы держат длинную стену.
+    const props = length > 5 ? Math.floor(length / 3.2) : 0
+    for (let i = 0; i < props; i += 1) {
+      const along = -length / 2 + ((i + 1) * length) / (props + 1)
+      put([0.5, DEEP + height * 0.62, 0.42], along, (height * 0.62 - DEEP) / 2, thick / 2 + 0.14, ...this.palette.mid)
+      put([0.58, 0.1, 0.5], along, height * 0.62, thick / 2 + 0.14, this.palette.trim[0])
+    }
+  }
+
+  /** Гранёная башня. С шатром или с открытой площадкой. */
+  tower(x: number, z: number, { radius, height, roof = 0, windows = [], pennant = true, sides = 12, from }: TowerOptions) {
+    const base = from ?? 0
+    const ring = (top: number, bottom: number, tall: number, y: number, open = false) => new CylinderGeometry(top, bottom, tall, sides, 1, open).translate(x, y + tall / 2, z)
+    const tall = height - base
+    this.mottled(new CylinderGeometry(radius, radius * (from === undefined ? 1.06 : 1), tall, sides, Math.round(tall / 0.42), true).translate(x, base + tall / 2, z), this.palette.stones, from === undefined ? 0.24 : 0)
+    if (from === undefined) {
+      this.add(ring(radius * 1.12, radius * 1.24, DEEP + 0.5, -DEEP), ...this.palette.plinth)
+      this.add(ring(radius * 1.1, radius * 1.12, 0.1, 0.48), ...this.palette.trim)
+    } else {
+      this.add(ring(radius * 1.08, radius * 0.25, 0.7, from - 0.68), ...this.palette.mid)
+    }
+    this.add(ring(radius * 1.07, radius * 1.07, 0.1, height * 0.58), ...this.palette.trim)
+
+    // Венец на каменных консолях.
+    for (let i = 0; i < sides; i += 1) {
+      const angle = ((i + 0.5) / sides) * Math.PI * 2
+      this.add(new BoxGeometry(0.16, 0.24, 0.3).rotateY(angle).translate(x + Math.sin(angle) * radius * 1.02, height - 0.44, z + Math.cos(angle) * radius * 1.02), ...this.palette.trim)
+    }
+    this.add(ring(radius * 1.2, radius * 1.16, 0.34, height - 0.34), ...this.palette.mid)
+    if (roof) this.spire(x, height, z, radius * 1.3, roof, sides)
+    else {
+      this.add(ring(radius * 1.08, radius * 1.08, 0.04, height), '#a98f69')
+      const count = Math.max(6, Math.round((radius * 7.2) / 0.68))
+      for (let i = 0; i < count; i += 1) {
+        const angle = (i / count) * Math.PI * 2
+        this.add(new BoxGeometry(0.36, 0.46, 0.22).rotateY(angle).translate(x + Math.sin(angle) * radius * 1.09, height + 0.22, z + Math.cos(angle) * radius * 1.09), ...this.palette.trim)
+      }
+    }
+    if (pennant) this.mast(x, roof ? height + roof - 0.1 : height, z, roof ? 0.95 : 1.7)
+
+    const apothem = Math.cos(Math.PI / sides)
+    for (const [degrees, y] of windows) {
+      // Окно садится на середину ближайшей грани.
+      const face = Math.round((degrees / 360) * sides - 0.5) + 0.5
+      const angle = (face / sides) * Math.PI * 2
+      this.window(x + Math.sin(angle) * (radius * 1.03 * apothem + 0.03), y, z + Math.cos(angle) * (radius * 1.03 * apothem + 0.03), angle)
+    }
+  }
+
+  /** Черепичный шатёр: кольца внахлёст, низ слегка отогнут. `depth` вытягивает его для прямоугольных крыш. */
+  spire(x: number, y: number, z: number, radius: number, height: number, sides: number, top = 0, depth = 1, colors = this.palette.roofs) {
+    const rows = Math.max(4, Math.round(height / 0.34))
+    const turn = sides === 4 ? Math.PI / 4 : 0
+    const widthAt = (t: number) => top + (radius - top) * (1 - t) ** 1.12
+    for (let row = 0; row < rows; row += 1) {
+      const low = widthAt(row / rows)
+      const high = widthAt((row + 1) / rows)
+      const tall = height / rows
+      this.mottled(
+        new CylinderGeometry(high + 0.015, low + 0.05, tall * 1.1, sides, 1, true).rotateY(turn).scale(1, 1, depth).translate(x, y + (row + 0.5) * tall, z),
+        colors,
+      )
+    }
+    this.add(new CylinderGeometry(radius * 0.98, radius * 0.9, 0.1, sides).rotateY(turn).scale(1, 1, depth).translate(x, y - 0.02, z), '#4c3524')
+    if (top) this.add(new CylinderGeometry(top + 0.08, top + 0.08, 0.1, sides).rotateY(turn).scale(1, 1, depth).translate(x, y + height, z), GOLD, '#a87c25')
+  }
+
+  /** Древко с золотым шаром. Полотнище рисуется отдельно: оно развевается. */
+  mast(x: number, y: number, z: number, tall: number) {
+    this.add(new CylinderGeometry(0.025, 0.035, tall, 5).translate(x, y + tall / 2, z), OAK)
+    this.add(new IcosahedronGeometry(0.07, 0).translate(x, y + tall + 0.03, z), GOLD)
+    this.pennants.push({ x, y: y + tall - 0.22, z })
+  }
+
+  window(x: number, y: number, z: number, rot: number, scale = 1) {
+    this.windows.push({ x, y, z, rot, scale })
+  }
+
+  lamp(x: number, y: number, z: number) {
+    this.lampParts.push(new BoxGeometry(0.15, 0.22, 0.15).translate(x, y, z))
+    this.add(new ConeGeometry(0.16, 0.14, 4).rotateY(Math.PI / 4).translate(x, y + 0.18, z), IRON)
+    this.box([0.19, 0.04, 0.19], [x, y - 0.13, z], IRON)
+    this.box([0.05, 0.05, 0.3], [x, y + 0.27, z - 0.12], IRON)
+  }
+
+  /** Круглое окно с каменным переплётом, лицом вперёд. */
+  rose(x: number, y: number, z: number, radius: number) {
+    this.glassParts.push(new CylinderGeometry(radius, radius, 0.04, 16).rotateX(Math.PI / 2).translate(x, y, z))
+    this.add(new TorusGeometry(radius, 0.09, 5, 16).translate(x, y, z + 0.03), ...this.palette.trim)
+    this.add(new TorusGeometry(radius * 0.38, 0.035, 4, 10).translate(x, y, z + 0.04), this.palette.trim[0])
+    for (let i = 0; i < 4; i += 1) this.add(new BoxGeometry(radius * 2, 0.05, 0.05).rotateZ((i * Math.PI) / 4).translate(x, y, z + 0.03), this.palette.trim[0])
+  }
+
+  /** Ворота: сквозной проём, решётка, распахнутые створки, фонари и щит над аркой. */
+  gate(z: number, { width, height, depth, opening, arch }: { width: number; height: number; depth: number; opening: number; arch: number }, shield: string) {
+    const shape = new Shape()
+    shape.moveTo(-width / 2, -DEEP)
+    shape.lineTo(-width / 2, height)
+    shape.lineTo(width / 2, height)
+    shape.lineTo(width / 2, -DEEP)
+    shape.lineTo(opening, -DEEP)
+    shape.lineTo(opening, arch - opening)
+    shape.absarc(0, arch - opening, opening, 0, Math.PI, false)
+    shape.lineTo(-opening, -DEEP)
+    this.add(new ExtrudeGeometry(shape, { depth, bevelEnabled: false, curveSegments: 10 }).translate(0, 0, z - depth), ...this.palette.mid)
+    const front = z + 0.02
+    // Клинья арки.
+    for (let i = 0; i <= 10; i += 1) {
+      const angle = (i / 10) * Math.PI
+      const long = i === 5 ? 0.46 : 0.32
+      const reach = opening + long / 2 - 0.02
+      this.add(new BoxGeometry(0.24, long, 0.16).rotateZ(angle - Math.PI / 2).translate(Math.cos(angle) * reach, arch - opening + Math.sin(angle) * reach, front), this.palette[i % 2 ? 'trim' : 'mid'][0], this.palette.trim[1])
+    }
+    for (const side of [-1, 1]) {
+      for (let row = 0; row < Math.floor((arch - opening) / 0.3); row += 1) this.box([row % 2 ? 0.24 : 0.36, 0.28, 0.14], [side * (opening + (row % 2 ? 0.1 : 0.16)), 0.15 + row * 0.3, front], this.palette[row % 2 ? 'trim' : 'mid'][0])
+      // Створки открыты внутрь двора.
+      this.box([0.1, arch - opening + 0.25, opening * 0.95], [side * (opening - 0.06), (arch - opening + 0.25) / 2, z - depth - opening * 0.5], '#7a4e2b', '#4f3018')
+      for (const y of [0.35, 1.05]) this.box([0.13, 0.07, opening * 0.9], [side * (opening - 0.06), y, z - depth - opening * 0.5], IRON)
+      this.lamp(side * (opening + 0.42), arch * 0.78, z + 0.32)
+    }
+    // Решётка поднята наполовину, видны её зубья.
+    const drop = arch * 0.62
+    for (let i = -3; i <= 3; i += 1) {
+      const x = (i / 3.5) * opening
+      const top = arch - opening + Math.sqrt(opening ** 2 - x ** 2)
+      this.box([0.06, top - drop, 0.06], [x, (top + drop) / 2, z - 0.35], IRON)
+      this.add(new ConeGeometry(0.05, 0.16, 4).rotateX(Math.PI).translate(x, drop - 0.07, z - 0.35), '#6a655f')
+    }
+    for (const y of [drop + 0.16, drop + 0.5]) this.box([opening * 1.9, 0.06, 0.05], [0, y, z - 0.35], IRON)
+
+    this.crest((arch + height) / 2 + 0.16, z, shield)
+    this.battlements(width, height, z - depth / 2, depth)
+  }
+
+  /** Щит с золотым крестом. */
+  crest(y: number, z: number, color: string) {
+    const crest = new Shape()
+    crest.moveTo(-0.36, 0.42)
+    crest.lineTo(0.36, 0.42)
+    crest.lineTo(0.36, -0.05)
+    crest.quadraticCurveTo(0.32, -0.4, 0, -0.58)
+    crest.quadraticCurveTo(-0.32, -0.4, -0.36, -0.05)
+    this.add(new ExtrudeGeometry(crest, { depth: 0.08, bevelEnabled: false, curveSegments: 5 }).scale(1.2, 1.2, 1).translate(0, y, z), GOLD, '#a87c25')
+    this.add(new ExtrudeGeometry(crest, { depth: 0.06, bevelEnabled: false, curveSegments: 5 }).translate(0, y, z + 0.06), color)
+    this.box([0.09, 0.72, 0.03], [0, y - 0.05, z + 0.13], GOLD)
+    this.box([0.5, 0.09, 0.03], [0, y + 0.08, z + 0.13], GOLD)
+  }
+
+  /** Зубцы по краям прямоугольной площадки с центром в x = 0. */
+  battlements(width: number, y: number, z: number, depth: number) {
+    this.box([width + 0.24, 0.16, depth + 0.24], [0, y, z], ...this.palette.trim)
+    const row = (length: number, place: (along: number) => [number, number, number]) => {
+      const count = Math.max(2, Math.round(length / 0.64))
+      for (let i = 0; i < count; i += 1) {
+        const [x, at, turn] = place(-length / 2 + ((i + 0.5) * length) / count)
+        this.box([0.36, 0.44, 0.22], [x, y + 0.28, at], ...this.palette.trim, turn)
+      }
+    }
+    for (const side of [-1, 1]) {
+      row(width, (along) => [along, z + side * (depth / 2), 0])
+      row(depth, (along) => [side * (width / 2), z + along, Math.PI / 2])
+    }
+  }
+
+  /** Дом во дворе: каменный низ, двускатная крыша, конёк вдоль z. */
+  hall(x: number, z: number, width: number, depth: number, height: number, thatch = false) {
+    this.block([width, height, depth], [x, 0, z])
+    const rise = width * 0.62
+    const gable = new Shape()
+    gable.moveTo(-width / 2, 0)
+    gable.lineTo(0, rise)
+    gable.lineTo(width / 2, 0)
+    this.add(new ExtrudeGeometry(gable, { depth: depth, bevelEnabled: false }).translate(x, height, z - depth / 2), '#e4d3ab', '#c9b483')
+    const run = width / 2 + 0.2
+    const slant = Math.atan2(rise, width / 2)
+    const rows = 5
+    const step = Math.hypot(run, rise + 0.2) / rows
+    const colors = thatch ? ['#c9a558', '#bb9548', '#d3b168'] : this.palette.roofs
+    for (const side of [-1, 1]) {
+      for (let row = 0; row < rows; row += 1) {
+        const t = (row + 0.5) / rows
+        for (let i = 0; i < 6; i += 1) {
+          const part = new BoxGeometry(step * 1.2, 0.08, (depth + 0.3) / 6 - 0.01).rotateZ(-side * (slant + 0.07)).translate(x + side * run * t, height + 0.07 + rise * (1 - t) - 0.2 * t + 0.04, z - depth / 2 - 0.15 + ((i + 0.5) * (depth + 0.3)) / 6)
+          this.add(part, this.pick(colors))
+        }
+      }
+    }
+    this.box([0.16, 0.1, depth + 0.34], [x, height + rise + 0.09, z], thatch ? '#a88440' : this.palette.roofs[0])
+    // Дверь и балки торца смотрят к воротам.
+    this.box([0.5, 0.9, 0.08], [x, 0.45, z + depth / 2 + 0.02], '#7a4e2b', OAK_DARK)
+    this.box([width, 0.1, 0.08], [x, height, z + depth / 2 + 0.03], OAK)
+    this.box([0.09, rise, 0.06], [x, height + rise / 2, z + depth / 2 + 0.02], OAK)
+  }
+
+  /** Частокол: заострённые брёвна, перекладины и помост изнутри. */
+  palisade(from: Flat, to: Flat, height: number, outward: Flat) {
+    const length = Math.hypot(to[0] - from[0], to[1] - from[1])
+    const turn = Math.atan2(outward[0], outward[1])
+    const count = Math.round(length / 0.33)
+    this.place((from[0] + to[0]) / 2, (from[1] + to[1]) / 2, turn, () => {
+      for (let i = 0; i < count; i += 1) {
+        const x = -length / 2 + ((i + 0.5) * length) / count
+        const tall = height + (this.rand() - 0.5) * 0.28
+        const color = this.pick(LOGS)
+        this.add(new CylinderGeometry(0.15, 0.17, tall + 1, 6, 1, true).translate(x, (tall - 1) / 2, 0), color, '#4a3220')
+        this.add(new ConeGeometry(0.155, 0.36, 6, 1, true).translate(x, tall + 0.18, 0), '#c79a62', color)
+      }
+      for (const y of [height * 0.32, height * 0.78]) this.box([length, 0.13, 0.1], [0, y, 0.18], OAK, OAK_DARK)
+      this.box([length, 0.09, 0.72], [0, height - 0.72, -0.5], '#a47a4c', '#6f4c2b')
+      const props = Math.max(2, Math.round(length / 1.5))
+      for (let i = 0; i < props; i += 1) {
+        const x = -length / 2 + ((i + 0.5) * length) / props
+        this.strut([x, 0, -0.78], [x, height - 0.72, -0.78], 0.14)
+      }
+    })
+  }
+
+  /** Сруб на каменном подклете: сторожевая башня с нависающей площадкой и четырёхскатной крышей. */
+  logTower(x: number, z: number, turn: number, { half, height, roof, pennant = true }: { half: number; height: number; roof: number; pennant?: boolean }) {
+    this.place(x, z, turn, () => {
+      const wide = half * 2
+      const floor = height - 1.15
+      this.box([wide + 0.3, 1.9, wide + 0.3], [0, -0.35, 0], ...this.palette.plinth)
+      this.block([wide + 0.16, 0.75, wide + 0.16], [0, 0, 0])
+      this.block([wide, floor, wide], [0, 0, 0], 0, PLANKS, [9, 0.24])
+      const post = half + 0.02
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) this.strut([sx * post, 0, sz * post], [sx * post, height, sz * post], 0.24)
+      for (const side of [0, 1, 2, 3]) {
+        const part = new BoxGeometry(0.1, Math.hypot(wide, floor - 1) - 0.1, 0.07).rotateZ(Math.atan2(wide, floor - 1)).translate(0, 0.85 + (floor - 1) / 2, half + 0.03)
+        this.add(part.rotateY((side * Math.PI) / 2), OAK, OAK_DARK)
+      }
+      // Площадка дозорных: перила, столбы, крыша.
+      const out = half + 0.24
+      this.box([out * 2 + 0.1, 0.14, out * 2 + 0.1], [0, floor, 0], '#a47a4c', OAK_DARK)
+      this.block([out * 2, 0.52, out * 2], [0, floor + 0.06, 0], 0, PLANKS, [0.3, 9])
+      this.box([out * 2 + 0.08, 0.08, out * 2 + 0.08], [0, floor + 0.6, 0], OAK)
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) this.strut([sx * out * 0.93, floor, sz * out * 0.93], [sx * out * 0.93, height + 0.05, sz * out * 0.93], 0.16)
+      this.box([out * 1.5, height - floor - 0.55, out * 1.5], [0, (height + floor + 0.55) / 2, 0], '#3b291b')
+      this.spire(0, height, 0, (out + 0.3) * Math.SQRT2, roof, 4, 0, 1, SHINGLE)
+      if (pennant) this.mast(0, height + roof - 0.1, 0, 0.85)
+      this.window(0, floor * 0.62, half + 0.05, 0)
+    })
+  }
+
+  /** Дом с крутой черепичной крышей. Конёк вдоль z, лицом вперёд. */
+  house({ width, depth, height, rise, walls, rows = 5, columns = 6, horns = false, stone = false }: { width: number; depth: number; height: number; rise: number; walls: string[]; rows?: number; columns?: number; horns?: boolean; stone?: boolean }) {
+    // У каменного дома кладка вместо досок и светлые рёбра вместо балок.
+    const [beam, shade] = stone ? this.palette.trim : [OAK, OAK_DARK]
+    this.box([width + 0.14, 1.4, depth + 0.14], [0, -0.42, 0], ...this.palette.plinth)
+    this.block([width, height, depth], [0, 0, 0], 0, walls, stone ? undefined : [9, 0.26])
+    const gable = new Shape()
+    gable.moveTo(-width / 2, 0)
+    gable.lineTo(0, rise)
+    gable.lineTo(width / 2, 0)
+    this.add(new ExtrudeGeometry(gable, { depth, bevelEnabled: false }).translate(0, height, -depth / 2), walls[0], walls[1])
+    const over = 0.22
+    const drop = (rise * over) / (width / 2)
+    const run = width / 2 + over
+    const slant = Math.atan2(rise, width / 2)
+    const step = Math.hypot(run, rise + drop) / rows
+    const span = depth + over * 2
+    for (const side of [-1, 1]) {
+      for (let row = 0; row < rows; row += 1) {
+        const t = (row + 0.5) / rows
+        for (let i = 0; i < columns; i += 1) {
+          const tile = new BoxGeometry(step * 1.18, 0.08, span / columns - 0.01)
+            .rotateZ(-side * (slant - 0.05))
+            .translate(side * run * t, height + rise - (rise + drop) * t + 0.07, -span / 2 + ((i + 0.5) * span) / columns)
+          this.add(tile, this.pick(this.palette.roofs))
+        }
+      }
+      for (const end of [-1, 1]) this.strut([side * run, height - drop, end * (span / 2)], [0, height + rise + 0.05, end * (span / 2)], 0.12, beam, shade)
+      if (horns) for (const end of [-1, 1]) this.strut([0, height + rise - 0.05, end * (span / 2)], [side * 0.34, height + rise + 0.62, end * (span / 2 + 0.12)], 0.1, '#c79a62', OAK)
+    }
+    this.box([0.15, 0.11, span], [0, height + rise + 0.09, 0], this.palette.roofs[3] ?? this.palette.roofs[0])
+    for (const x of [-1, 1]) for (const z of [-1, 1]) this.strut([x * (width / 2), 0, z * (depth / 2)], [x * (width / 2), height, z * (depth / 2)], 0.13, beam, shade)
+    this.box([width + 0.06, 0.1, 0.09], [0, height, depth / 2 + 0.02], beam, shade)
+    this.box([width + 0.06, 0.1, 0.09], [0, height, -depth / 2 - 0.02], beam, shade)
+  }
+
+  /** Купол с перехватом у основания. Полированный, с шаром на шпиле. */
+  dome(x: number, y: number, z: number, radius: number, tall = 1.18) {
+    const profile: Flat[] = [[0.9, 0], [1, 0.16], [1.03, 0.34], [0.97, 0.55], [0.8, 0.77], [0.54, 0.96], [0.26, 1.1], [0.08, 1.2], [0, 1.3]]
+    const shape = new LatheGeometry(profile.map(([r, h]) => new Vector2(r * radius, h * radius * tall)), 16)
+    const push = (part: BufferGeometry) => this.goldParts.push((part.index ? part.toNonIndexed() : part).translate(x, y, z))
+    push(shape)
+    push(new CylinderGeometry(0.03, 0.05, 0.6, 5).translate(0, radius * tall * 1.3 + 0.2, 0))
+    push(new IcosahedronGeometry(0.1, 1).translate(0, radius * tall * 1.3 + 0.24, 0))
+    this.add(new CylinderGeometry(radius * 1.05, radius * 1.02, 0.14, 16).translate(x, y, z), ...this.palette.trim)
+  }
+
+  /** Квадратная башня со скошенными стенами и ступенчатыми зубцами. */
+  bastion(x: number, z: number, { half, height, dome = 0, band, pennant = false }: { half: number; height: number; dome?: number; band: string; pennant?: boolean }) {
+    this.place(x, z, 0, () => {
+      const root = Math.SQRT2
+      this.mottled(new CylinderGeometry(half * root, half * 1.22 * root, height, 4, Math.round(height / 0.42), true).rotateY(Math.PI / 4).translate(0, height / 2, 0), this.palette.stones, 0.24)
+      this.add(new CylinderGeometry(half * 1.26 * root, half * 1.4 * root, DEEP + 0.35, 4).rotateY(Math.PI / 4).translate(0, (0.35 - DEEP) / 2, 0), ...this.palette.plinth)
+      this.box([half * 2 + 0.1, 0.3, half * 2 + 0.1], [0, height - 0.42, 0], band)
+      for (const y of [height - 0.62, height - 0.22]) this.box([half * 2 + 0.18, 0.09, half * 2 + 0.18], [0, y, 0], ...this.palette.trim)
+      this.box([half * 2 + 0.24, 0.2, half * 2 + 0.24], [0, height, 0], ...this.palette.trim)
+      const count = Math.max(3, Math.round((half * 2) / 0.6))
+      for (let side = 0; side < 4; side += 1) {
+        for (let i = 0; i < count; i += 1) {
+          const along = -half + ((i + 0.5) * half * 2) / count
+          for (const [w, h, y] of [[0.44, 0.22, 0.2], [0.24, 0.2, 0.4]]) this.add(new BoxGeometry(w, h, 0.2).translate(along, height + y, half).rotateY((side * Math.PI) / 2), ...this.palette.trim)
+        }
+        this.placeWindow(side, height * 0.58, half * 1.08 + 0.02)
+      }
+      if (dome) {
+        this.mottled(new CylinderGeometry(dome * 1.02, dome * 1.08, 0.62, 12, 1, true).translate(0, height + 0.36, 0), this.palette.stones)
+        this.dome(0, height + 0.68, 0, dome)
+      }
+      if (pennant) this.mast(0, height, 0, 1.7)
+    })
+  }
+
+  /** Окно на одной из четырёх сторон: 0 спереди, дальше по кругу вправо. */
+  placeWindow(side: number, y: number, out: number, along = 0) {
+    const turn = (side * Math.PI) / 2
+    this.window(Math.sin(turn) * out + Math.cos(turn) * along, y, Math.cos(turn) * out - Math.sin(turn) * along, turn)
+  }
+
+  /** Торговый прилавок под полосатым навесом. */
+  stall(x: number, z: number, turn: number, color: string) {
+    this.place(x, z, turn, () => {
+      for (const sx of [-0.62, 0.62]) {
+        this.strut([sx, 0, 0.36], [sx, 1.12, 0.36], 0.08)
+        this.strut([sx, 0, -0.36], [sx, 1.42, -0.36], 0.08)
+      }
+      for (let i = 0; i < 6; i += 1) {
+        this.add(new BoxGeometry(0.245, 0.05, 1.02).rotateX(0.36).translate(-0.6125 + i * 0.245, 1.3, 0), i % 2 ? '#f6ecd4' : color)
+        this.box([0.245, 0.16, 0.03], [-0.6125 + i * 0.245, 1.05, 0.49], i % 2 ? '#f6ecd4' : color)
+      }
+      this.box([1.3, 0.5, 0.42], [0, 0.25, 0.1], '#8a6440', '#5e4227')
+      const goods = ['#d9534a', '#e8b73f', '#7fae4a', '#d98a3a', '#8f5bb0']
+      for (let i = 0; i < 8; i += 1) this.add(new IcosahedronGeometry(0.075, 0).translate(-0.52 + i * 0.15, 0.56, 0.06 + (i % 2) * 0.12), this.pick(goods))
+    })
+  }
+
+  /** Пальма с изогнутым стволом. */
+  palm(x: number, z: number, height: number) {
+    const lean = this.rand() * Math.PI * 2
+    let last: Spot = [x, -0.1, z]
+    for (let i = 1; i <= 4; i += 1) {
+      const t = i / 4
+      const next: Spot = [x + Math.cos(lean) * 0.4 * t * t, height * t, z + Math.sin(lean) * 0.4 * t * t]
+      this.strut(last, next, 0.22 - t * 0.06, '#a37b4c', '#7c5a35', 6)
+      last = next
+    }
+    for (let i = 0; i < 9; i += 1) {
+      const angle = (i / 9) * Math.PI * 2 + lean
+      const near = new ConeGeometry(0.2, 0.75, 4).scale(1, 1, 0.22).rotateX(Math.PI / 2 + Math.PI).translate(0, 0.1, 0.35)
+      const far = new ConeGeometry(0.19, 0.85, 4).scale(1, 1, 0.22).rotateX(Math.PI / 2 + 0.75).translate(0, -0.14, 0.98)
+      for (const leaf of [near, far]) this.add(leaf.rotateY(angle).translate(...last), '#5f9440', '#376b30')
+    }
+    for (let i = 0; i < 3; i += 1) this.add(new IcosahedronGeometry(0.08, 0).translate(last[0] + Math.cos(i * 2.1) * 0.12, last[1] - 0.1, last[2] + Math.sin(i * 2.1) * 0.12), '#8a5a2f')
+  }
+
+  /** Контрфорс у стены: `out` показывает, в какую сторону он выступает по x. */
+  buttress(x: number, z: number, height: number, out: number) {
+    this.box([0.55, height + 0.8, 0.34], [x + out * 0.2, (height - 0.8) / 2, z], ...this.palette.mid)
+    this.box([0.3, height * 0.35, 0.3], [x + out * 0.08, height * 1.12, z], ...this.palette.mid)
+    this.box([0.63, 0.09, 0.42], [x + out * 0.2, height, z], ...this.palette.trim)
+  }
+
+  /** Бассейн с каменным бортом. */
+  pool(x: number, z: number, width: number, depth: number) {
+    this.box([width + 0.3, 0.26, depth + 0.3], [x, 0.1, z], ...this.palette.trim)
+    this.box([width, 0.05, depth], [x, 0.24, z], '#4fb0c4', '#3a8fa6')
+  }
+
+  /** Круглый фонтан с двумя чашами. */
+  fountain(x: number, z: number, radius: number) {
+    const disc = (r: number, low: number, tall: number, y: number, top: string, bottom = top) => this.add(new CylinderGeometry(r, low, tall, 12).translate(x, y, z), top, bottom)
+    disc(radius, radius * 1.06, 0.3, 0.15, ...this.palette.trim)
+    disc(radius * 0.84, radius * 0.84, 0.03, 0.31, '#5bb4cc')
+    disc(0.09, 0.14, 0.62, 0.55, ...this.palette.trim)
+    disc(radius * 0.5, radius * 0.2, 0.14, 0.82, ...this.palette.trim)
+    disc(radius * 0.42, radius * 0.42, 0.03, 0.9, '#7cc9dc')
+    this.add(new ConeGeometry(0.06, 0.4, 5).translate(x, 1.08, z), '#d5f1f7')
+  }
+
+  tree(x: number, z: number, scale = 1) {
+    this.add(new CylinderGeometry(0.06 * scale, 0.09 * scale, 0.6 * scale, 5).translate(x, 0.3 * scale, z), OAK)
+    this.add(new IcosahedronGeometry(0.42 * scale, 1).translate(x, 0.88 * scale, z), '#7da04a', '#3b6a2f')
+  }
+
+  crate(x: number, z: number, size = 0.4, turn = 0.3) {
+    this.box([size, size, size], [x, size / 2, z], '#a87a4c', '#7a5432', turn)
+    this.box([size + 0.04, 0.05, size + 0.04], [x, size, z], OAK, OAK, turn)
+  }
+
+  /** Колокол на балке, золотой. */
+  bell(x: number, y: number, z: number, size: number) {
+    const profile: Flat[] = [[0.62, 0], [0.56, 0.1], [0.42, 0.3], [0.34, 0.6], [0.28, 0.82], [0.12, 0.95], [0, 0.97]]
+    const shape = new LatheGeometry(profile.map(([r, h]) => new Vector2(r * size, h * size)), 14).toNonIndexed()
+    this.goldParts.push(shape.translate(x, y, z))
+    this.goldParts.push(new IcosahedronGeometry(size * 0.13, 1).translate(x, y - size * 0.02, z))
+  }
+
+  /** Большой огонь в железной чаше: светится, как фонари. */
+  beacon(x: number, y: number, z: number, size: number) {
+    this.add(new CylinderGeometry(size * 0.62, size * 0.34, size * 0.36, 10).translate(x, y + size * 0.18, z), IRON)
+    for (const [dx, dz, tall, wide] of [[0, 0, 1.1, 0.32], [0.26, 0.12, 0.85, 0.27], [-0.24, 0.18, 0.95, 0.27], [0.04, -0.28, 0.85, 0.27], [-0.2, -0.16, 0.7, 0.24]]) {
+      const flame = new ConeGeometry(wide * size, tall * size, 6).translate(x + dx * size, y + (0.34 + tall / 2) * size, z + dz * size)
+      // Середина светится, языки по краям рыжие: днём огонь тоже похож на огонь.
+      if (dx) this.add(flame, '#ffc24a', '#e8641e')
+      else this.lampParts.push(flame)
+    }
+  }
+
+  barrel(x: number, z: number, scale = 1) {
+    this.add(new CylinderGeometry(0.17 * scale, 0.21 * scale, 0.24 * scale, 8).translate(x, 0.36 * scale, z), '#a8743f', '#8a5b2f')
+    this.add(new CylinderGeometry(0.21 * scale, 0.17 * scale, 0.24 * scale, 8).translate(x, 0.12 * scale, z), '#8a5b2f', '#6d4522')
+    this.add(new CylinderGeometry(0.217 * scale, 0.217 * scale, 0.04, 8).translate(x, 0.24 * scale, z), IRON)
+  }
+
+  hay(x: number, z: number, scale = 1) {
+    this.add(new CylinderGeometry(0.3 * scale, 0.3 * scale, 0.5 * scale, 9).rotateZ(Math.PI / 2).translate(x, 0.29 * scale, z), '#d8b45c', '#ab8538')
+  }
+
+  /** Длинный стяг на стене, лицом вперёд. */
+  drape(x: number, y: number, z: number, tall: number, color: string) {
+    this.box([0.62, 0.06, 0.08], [x, y, z + 0.03], GOLD)
+    const cloth = new Shape()
+    cloth.moveTo(-0.26, 0)
+    cloth.lineTo(0.26, 0)
+    cloth.lineTo(0.26, -tall)
+    cloth.lineTo(0, -tall + 0.24)
+    cloth.lineTo(-0.26, -tall)
+    this.add(new ExtrudeGeometry(cloth, { depth: 0.03, bevelEnabled: false }).translate(x, y, z), color)
+    for (const side of [-1, 1]) this.box([0.05, tall - 0.05, 0.02], [x + side * 0.21, y - tall / 2, z + 0.035], GOLD)
+    this.box([0.05, 0.5, 0.02], [x, y - tall * 0.42, z + 0.035], GOLD)
+    this.box([0.26, 0.05, 0.02], [x, y - tall * 0.36, z + 0.035], GOLD)
+  }
+}

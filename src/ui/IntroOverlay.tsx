@@ -5,8 +5,9 @@ import { finishIntro } from '../game/intro.ts'
 import { motion } from '../game/motion.ts'
 import { useI18n } from '../i18n/useI18n.ts'
 import { useGameStore } from '../store/gameStore.ts'
+import { useGuestName } from './useGuestName.ts'
 
-/** Титры по долям вступления: имя у рыцаря, девиз на отъезде, название над всей картой. */
+/** Титры по долям вступления: имя гостя у рыцаря, девиз на отъезде, название и автор над всей картой. */
 const BEATS = [
   { from: 0.07, to: 0.3, name: 'who' },
   { from: 0.36, to: 0.58, name: 'motto' },
@@ -32,7 +33,8 @@ export function IntroOverlay() {
 }
 
 function Frame({ running }: { running: boolean }) {
-  const { t, tx } = useI18n()
+  const { t, tx, fill } = useI18n()
+  const riderName = useGuestName()
   const [beat, setBeat] = useState<Beat>(null)
   const { profile, site } = portfolioData
 
@@ -62,12 +64,15 @@ function Frame({ running }: { running: boolean }) {
   return (
     <div className={running ? 'intro' : 'intro is-leaving'}>
       <div className={line('who', 'is-side')}>
-        <strong>{tx(profile.name)}</strong>
-        <span>{tx(profile.role)}</span>
+        <strong>{riderName}</strong>
+        <span>{t.intro.guest}</span>
       </div>
       <p className={line('motto', 'is-side')}>{tx(site.slogan)}</p>
       <div className={line('title', 'is-center')}>
-        <strong>{tx(site.title)}</strong>
+        <div>
+          <strong>{tx(site.title)}</strong>
+          <span>{fill(t.intro.author, { name: tx(profile.name) })}</span>
+        </div>
       </div>
       {running && (
         <button

@@ -8,6 +8,10 @@ import { create } from 'zustand'
 const LANGUAGE_KEY = 'portfo.language'
 const JOURNEY_KEY = 'portfo.journey'
 const GRAPHICS_KEY = 'portfo.graphics'
+const GUEST_KEY = 'portfo.guest'
+
+/** Длиннее имя не помещается в карточку всадника. */
+export const GUEST_NAME_LIMIT = 24
 
 function loadLanguage(): Locale {
   try {
@@ -17,6 +21,18 @@ function loadLanguage(): Locale {
     /* localStorage может быть недоступен */
   }
   return 'ru'
+}
+
+function tidyName(value: string) {
+  return value.replace(/\s+/g, ' ').trimStart().slice(0, GUEST_NAME_LIMIT)
+}
+
+function loadGuestName(): string {
+  try {
+    return tidyName(localStorage.getItem(GUEST_KEY) ?? '')
+  } catch {
+    return ''
+  }
 }
 
 interface Journey {
@@ -56,6 +72,8 @@ function loadGraphics(): GraphicsLevel | 'auto' {
 interface GameStore {
   /** Королевство или обычная страница-резюме. */
   view: AppView
+  /** Имя гостя. Он вводит его перед началом пути. */
+  guestName: string
   journey: Journey
   finale: boolean
   panel: HudPanel | null
@@ -78,6 +96,7 @@ interface GameStore {
   sfxVolume: number
   language: Locale
   setView: (view: AppView) => void
+  setGuestName: (name: string) => void
   markVisited: (id: string) => void
   startFinale: () => void
   endFinale: () => void
@@ -112,6 +131,7 @@ const initialHero: HeroSnapshot = {
 
 export const useGameStore = create<GameStore>((set, get) => ({
   view: window.location.hash === RESUME_HASH ? 'resume' : 'game',
+  guestName: loadGuestName(),
   journey: loadJourney(),
   finale: false,
   panel: null,
@@ -134,6 +154,12 @@ export const useGameStore = create<GameStore>((set, get) => ({
   language: loadLanguage(),
 
   setView: (view) => set({ view }),
+
+  setGuestName: (value) => {
+    const guestName = tidyName(value)
+    save(GUEST_KEY, guestName)
+    set({ guestName })
+  },
 
   markVisited: (id) => {
     const { journey } = get()

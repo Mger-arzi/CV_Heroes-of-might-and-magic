@@ -1,4 +1,4 @@
-Пути к файлам задаются в src/config/assets.ts, модели замков в src/game/castles/GlbCastle.tsx.
+Пути к файлам задаются в src/config/assets.ts. Замки и постройки разделов собраны кодом: src/game/castles/, src/game/sites/.
 
 horse.glb: конь героя. Quaternius, CC0.
 
@@ -15,7 +15,5 @@ characters/: жители у дорог.
 https://huggingface.co/datasets/EntVista/metrixel-rigged-characters
 Лицензия EVS Sample Assets 1.0: можно использовать в игре, нельзя класть в датасет для обучения 3D-моделей.
 Модели упрощены с 60 до 8 тысяч треугольников, текстуры сжаты в WebP.
-
-castles/, landmarks/: замки, колокольня и храм. Источник этих файлов в проекте не был записан.
 
 ../hdri/: мягкий свет неба. Kloofendal 48d Partly Cloudy (Pure Sky), Poly Haven, CC0.

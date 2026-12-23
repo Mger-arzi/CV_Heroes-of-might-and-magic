@@ -9,6 +9,7 @@ import { useKit, type Kit } from './kit.ts'
 import { roadLanterns } from './lanterns.ts'
 import type { InstanceItem } from './scatter.ts'
 import { facetMaterial, joined, tinted } from './shapes.ts'
+import { Tavern } from './Tavern.tsx'
 
 const HOUSE = { home: 'building_home_A_red', manor: 'building_home_B_red' } as const
 const HOUSE_SIZE = 2.5
@@ -53,6 +54,9 @@ export function Environment() {
           size={WATERMILL_SIZE}
           speed={-0.55}
         />
+      ))}
+      {HOUSES.filter((house) => house.kind === 'tavern').map((house) => (
+        <Tavern key={house.x} item={ground(house.x, house.z, facing(house, house.face))} />
       ))}
       {LANDMARKS.map((item) => {
         const spot = ground(item.x, item.z, facing(item, { x: 0, z: 8 }))
@@ -157,7 +161,8 @@ function yardProps(): { name: string; items: InstanceItem[] }[] {
     lists[name].push(ground(x, z, yaw + rot, scale))
   }
   HOUSES.forEach((house, index) => {
-    if (house.kind === 'watermill') return
+    // У таверны свой двор, у водяной мельницы вместо него берег.
+    if (house.kind === 'watermill' || house.kind === 'tavern') return
     const yaw = facing(house, house.face)
     beside(house, yaw, 1.35, 0.7, 'barrel', 1.25)
     if (index % 2) beside(house, yaw, 1.5, 0.2, 'barrel', 1.1, 1)

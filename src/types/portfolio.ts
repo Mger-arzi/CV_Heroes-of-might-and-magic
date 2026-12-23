@@ -51,6 +51,7 @@ export interface SiteCopy {
   title: L10n
   slogan: L10n
   loadingText: L10n
+  /** Как звать всадника, пока гость не представился. Например, если он пришёл по прямой ссылке. */
   heroName: L10n
   meta: L10n
 }

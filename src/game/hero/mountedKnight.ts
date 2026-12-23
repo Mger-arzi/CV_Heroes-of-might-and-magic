@@ -1,6 +1,8 @@
 import { AnimationMixer, Box3, Group, LoopRepeat, MeshStandardMaterial, Quaternion, Vector3, type AnimationClip, type Mesh, type Object3D } from 'three'
 import { clone } from 'three/addons/utils/SkeletonUtils.js'
-import { HERALDRY, createBelt, createCape, createLance, createPlume, createSaddle, createShield } from './knightGear.ts'
+import { HERALDRY } from './heraldicCloth.ts'
+import { addBridle, addMane, createCrest, createHousing, createReins, createStirrup, skinPoint } from './horseGear.ts'
+import { createBelt, createCape, createCop, createCoronet, createGorget, createLame, createLance, createPlume, createSaddle, createShield } from './knightGear.ts'
 import { aimBone, clothOver, flagFigure, fuseSkin } from './skinned.ts'
 import { polish } from '../materials.ts'
 
@@ -40,19 +42,43 @@ export function createMountedKnight(horseModel: Model, knightModel: Model) {
   const saddle = createSaddle()
   group.add(horse.scene, rider.root, saddle)
 
+  const still = { walk: 0, gallop: 0, phase: 0, delta: 0, time: 0, wind: 0, lean: 0, bank: 0, salute: 0 }
+  horse.animate(still)
+  // Именно этот вызов обновляет привязку скелета, без него точки на коже коня считаются неверно.
+  group.updateMatrixWorld(true)
+  addMane(horse.scene, horse.body)
+  const crest = createCrest()
+  crest.position.copy(skinPoint(horse.body, 0, -27.6, 43.9)).y -= 0.02
+  group.add(crest)
+  horse.head.attach(crest)
+  const reins = createReins(group, horse.head, horse.body, rider.reinHand)
+  const housing = createHousing(horse.back.getWorldPosition(new Vector3()))
+  group.add(reins.mesh, housing.group)
+
+  // Попона наклоняется вслед за спиной коня.
+  const spineRest = horse.back.getWorldQuaternion(new Quaternion()).invert()
+  const spine = new Quaternion()
+  const upright = new Quaternion()
+
   const seat = new Vector3()
   const update = (frame: RideFrame) => {
     horse.animate(frame)
     group.updateWorldMatrix(true, true)
     horse.back.getWorldPosition(seat)
     group.worldToLocal(seat)
+    horse.back.getWorldQuaternion(spine).premultiply(group.getWorldQuaternion(upright).invert()).multiply(spineRest)
+    housing.group.position.copy(seat)
+    housing.group.quaternion.identity().slerp(spine, 0.8)
+    housing.wave(frame.time, frame.phase, frame.walk * 0.55 + frame.gallop, frame.wind)
     saddle.position.set(0, seat.y + BACK, seat.z - 0.04)
     // Всадник пружинит в седле: на галопе приподнимается вместе с тактом.
     const post = Math.sin(frame.phase * Math.PI * 2) * (0.012 * frame.walk + 0.035 * frame.gallop)
     rider.root.position.set(0, seat.y + BACK + SEAT + Math.max(0, post), seat.z - 0.04)
     rider.move(frame)
+    rider.root.updateWorldMatrix(true, true)
+    reins.update()
   }
-  update({ walk: 0, gallop: 0, phase: 0, delta: 0, time: 0, wind: 0, lean: 0, bank: 0, salute: 0 })
+  update(still)
   return { group, update }
 }
 
@@ -74,11 +100,11 @@ function createHorse(model: Model) {
     band: 0.0011,
     shape: `
       float along = -p.y;
-      float scallop = abs(sin(along * 520.0)) * 0.0016;
-      float low = p.z - (0.0178 - scallop);
+      // Ниже начинаются свободные полотнища попоны.
+      float low = p.z - 0.0222;
       float front = 0.0172 - along + max(0.0, 0.031 - p.z) * 0.35;
       float back = along + 0.0178;
-      return min(low, min(front, back));`,
+      return low < 0.0 ? -1.0 : min(front, back);`,
     pattern: `
       vec2 cell = fract(vec2(p.y * 150.0, p.z * 150.0)) - 0.5;
       return step(abs(cell.x) + abs(cell.y), 0.17) * step(0.0215, p.z);`,
@@ -93,7 +119,9 @@ function createHorse(model: Model) {
     shape: `
       if (-p.y < 0.0262 || p.z < 0.0345) return -1.0;
       return min(dot(n, normalize(vec3(0.0, -0.45, 0.85))) - 0.42, 0.0325 + p.y < 0.0 ? -1.0 : 1.0);`,
+    pattern: `return step(abs(p.x), 0.00035);`,
   })
+  addBridle(body)
 
   scene.updateMatrixWorld(true)
   const box = new Box3().setFromObject(body)
@@ -118,7 +146,8 @@ function createHorse(model: Model) {
   gallop.action.timeScale = 0
 
   const back = scene.getObjectByName('Torso2')
-  if (!back) throw new Error('У коня нет кости спины')
+  const head = scene.getObjectByName('Head')
+  if (!back || !head) throw new Error('У коня нет костей спины и головы')
   const animate = (frame: RideFrame) => {
     idle.action.setEffectiveWeight(Math.max(0, 1 - frame.walk - frame.gallop))
     walk.action.setEffectiveWeight(frame.walk)
@@ -127,7 +156,7 @@ function createHorse(model: Model) {
     gallop.action.time = frame.phase * gallop.duration
     mixer.update(frame.delta)
   }
-  return { scene, animate, back }
+  return { scene, body, animate, back, head }
 }
 
 function createKnight(model: Model) {
@@ -197,13 +226,41 @@ function createKnight(model: Model) {
   const pads = figure.getObjectByName('ShoulderPads')
   if (pads) fix('Torso', pads, 0, 376, -8)
   const sword = figure.getObjectByName('Sword')
-  if (sword) fix('Hips', sword, 62, 205, 10, -2.35, 0, -0.18)
+  if (sword) fix('Hips', sword, 74, 212, 6, -2.02, 0, -0.34)
   shine(figure)
 
   fix('Head', createPlume(), 0, 554, 0)
+  fix('Head', createCoronet(), 0, 531, 0)
+  fix('Torso', createGorget(), 0, 388, -4)
+  for (const side of ['L', 'R']) {
+    const put = (boneName: string, part: Mesh) => {
+      figure.add(part)
+      figure.updateWorldMatrix(true, true)
+      figure.getObjectByName(boneName)?.attach(part)
+    }
+    // Наплечники в три пластины, латные рукавицы, наколенники и поножи.
+    const [shoulder, elbow, palm] = [at(`UpperArm${side}`), at(`LowerArm${side}`), at(`Palm${side}`)]
+    const [knee, ankle] = [at(`LowerLeg${side}`), at(`Foot${side}`)]
+    for (const [t, radius] of [[0.3, 40], [0.47, 37], [0.64, 34]]) put(`UpperArm${side}`, createLame(shoulder, elbow, t, radius, 22))
+    put(`LowerArm${side}`, createLame(palm, elbow, 0.34, 27, 34, 1.35))
+    const cop = createCop(25)
+    cop.position.copy(elbow)
+    cop.rotation.y = side === 'L' ? 1.9 : -1.9
+    put(`LowerArm${side}`, cop)
+    const cap = createCop(30)
+    cap.position.copy(knee)
+    cap.rotation.y = side === 'L' ? 0.5 : -0.5
+    put(`LowerLeg${side}`, cap)
+    put(`LowerLeg${side}`, createLame(knee, ankle, 0.42, 25, 22))
+    put(`LowerLeg${side}`, createLame(knee, ankle, 0.78, 23, 20))
+    const stirrup = createStirrup()
+    stirrup.scale.setScalar(1 / KNIGHT_SCALE)
+    stirrup.position.copy(ankle).add(new Vector3(side === 'L' ? 6 : -6, -14, 26))
+    put(`Foot${side}`, stirrup)
+  }
   fix('Hips', createBelt(), 0, 206, -4)
   const cape = createCape()
-  fix('Torso', cape.mesh, 0, 366, -44)
+  fix('Torso', cape.mesh, 0, 372, -46)
   const { lance, wavePennant } = createLance()
   const grip = at('PalmR')
   fix('PalmR', lance, grip.x - 4, grip.y - 4, grip.z + 22, 0.07, 0, 0.05)
@@ -247,7 +304,9 @@ function createKnight(model: Model) {
     cape.wave(frame.time, frame.wind)
     wavePennant(frame.time, frame.wind)
   }
-  return { root, move }
+  const reinHand = figure.getObjectByName('PalmL')
+  if (!reinHand) throw new Error('У рыцаря нет левой кисти')
+  return { root, move, reinHand }
 }
 
 const side = new Vector3()

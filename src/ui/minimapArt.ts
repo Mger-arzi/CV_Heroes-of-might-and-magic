@@ -89,7 +89,7 @@ const glyphs = once((): Glyph[] => {
     list.push({ x: x * 0.86 - z * 0.09, z: z * 0.86 + x * 0.09, size: size * 0.66, draw: mountain })
     list.push({ x: x * 0.84 + z * 0.1, z: z * 0.84 - x * 0.1, size: size * 0.55, draw: mountain })
   }
-  for (const house of HOUSES) list.push({ x: house.x, z: house.z, size: house.kind === 'home' ? 1.5 : 1.8, draw: cottage })
+  for (const house of HOUSES) list.push({ x: house.x, z: house.z, size: house.kind === 'home' ? 1.5 : 1.8, draw: house.kind === 'tavern' ? tavern : cottage })
   const marks: Record<(typeof LANDMARKS)[number]['kind'], [number, Draw]> = {
     mill: [2.3, windmill],
     camp: [1.7, tent],
@@ -173,6 +173,19 @@ const cottage: Draw = (ctx, s) => {
   shape(ctx, [-0.86 * s, -0.62 * s, -0.4 * s, -1.38 * s, 0.4 * s, -1.38 * s, 0.86 * s, -0.62 * s], '#b8382f')
   ctx.fillStyle = '#5a3f24'
   ctx.fillRect(-0.16 * s, -0.42 * s, 0.32 * s, 0.42 * s)
+}
+
+/** Таверна выше соседних домов, с трубой и золотой вывеской. */
+const tavern: Draw = (ctx, s) => {
+  shadow(ctx, s)
+  shape(ctx, [0.42 * s, -1.2 * s, 0.42 * s, -1.95 * s, 0.7 * s, -1.95 * s, 0.7 * s, -1.2 * s], '#a49b88')
+  shape(ctx, [-0.8 * s, 0, -0.8 * s, -0.5 * s, 0.8 * s, -0.5 * s, 0.8 * s, 0], '#b9b09c')
+  shape(ctx, [-0.9 * s, -0.5 * s, -0.9 * s, -1 * s, 0.9 * s, -1 * s, 0.9 * s, -0.5 * s], '#f0dfb8')
+  shape(ctx, [-1.1 * s, -0.92 * s, -0.6 * s, -1.75 * s, 0.6 * s, -1.75 * s, 1.1 * s, -0.92 * s], '#b8382f')
+  ctx.fillStyle = '#5a3f24'
+  ctx.fillRect(-0.18 * s, -0.45 * s, 0.36 * s, 0.45 * s)
+  blot(ctx, -1.2 * s, -0.45 * s, 0.34 * s, INK)
+  blot(ctx, -1.2 * s, -0.45 * s, 0.24 * s, '#f0c860')
 }
 
 const windmill: Draw = (ctx, s) => {

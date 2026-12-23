@@ -2,14 +2,16 @@ import { showResume } from '../../app/route.ts'
 import { SITES } from '../../config/worldConfig.ts'
 import { closeFinale, openCastle } from '../../game/commands.ts'
 import { useI18n } from '../../i18n/useI18n.ts'
+import { useGuestName } from '../useGuestName.ts'
 import { ModalFrame } from './ModalFrame.tsx'
 
 /** Последняя страница летописи: гость видел всё, самое время предложить знакомство. */
 export function Finale() {
-  const { t } = useI18n()
+  const { t, fill } = useI18n()
+  const name = useGuestName()
   const contact = SITES.find((site) => site.section === 'contact')
   return (
-    <ModalFrame title={t.finale.title} className="is-finale" place={false} onClose={closeFinale}>
+    <ModalFrame title={fill(t.finale.title, { name })} className="is-finale" place={false} onClose={closeFinale}>
       <p>{t.finale.body}</p>
       <div className="link-row">
         {contact && (

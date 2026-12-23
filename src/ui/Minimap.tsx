@@ -3,6 +3,7 @@ import { PLACES, SPAWN } from '../config/worldConfig.ts'
 import { audio } from '../game/audio/AudioManager.ts'
 import { commandMoveTo, returnHome, visitPlace } from '../game/commands.ts'
 import { motion } from '../game/motion.ts'
+import { POLY_EDGES } from '../game/navigation/RoadGraph.ts'
 import { useI18n } from '../i18n/useI18n.ts'
 import { useGameStore } from '../store/gameStore.ts'
 import { Icon } from './Icons.tsx'
@@ -16,6 +17,8 @@ const FULL = MAP_RADIUS + RING
 const VIEW = `${-FULL} ${-FULL} ${FULL * 2} ${FULL * 2}`
 const DISC = `M${-MAP_RADIUS} 0a${MAP_RADIUS} ${MAP_RADIUS} 0 1 0 ${MAP_RADIUS * 2} 0a${MAP_RADIUS} ${MAP_RADIUS} 0 1 0 ${-MAP_RADIUS * 2} 0z`
 const TICKS = Array.from({ length: 48 }, (_, i) => i).filter((i) => i % 12)
+/** Дороги рисуются поверх полупрозрачной земли, иначе они теряются на фоне игры. */
+const ROADS = POLY_EDGES.map((edge) => `M${edge.points.map((point) => `${point.x.toFixed(1)} ${point.z.toFixed(1)}`).join('L')}`).join('')
 /** Угол, под которым камера смотрит на карту в начале игры. */
 const BASE_SPIN = Math.PI / 4
 
@@ -109,9 +112,11 @@ export function Minimap() {
           </defs>
 
           <g clipPath="url(#map-clip)">
-            <circle r={MAP_RADIUS} fill="url(#map-depth)" pointerEvents="none" />
+            <circle className="map-depth" r={MAP_RADIUS} fill="url(#map-depth)" pointerEvents="none" />
             <g className="map-turn">
               <path ref={viewRef} className="map-view" fillRule="evenodd" />
+              <path className="map-road is-edge" d={ROADS} />
+              <path className="map-road" d={ROADS} />
               <polyline ref={routeRef} className="map-route" />
               <circle className="map-home" cx={SPAWN.x} cy={SPAWN.z} r={1.5} />
               {PLACES.map((place) => (
@@ -133,7 +138,7 @@ export function Minimap() {
             </g>
           </g>
 
-          <g pointerEvents="none">
+          <g className="map-ring" pointerEvents="none">
             <circle r={MAP_RADIUS + RING / 2} fill="none" stroke="url(#map-wood)" strokeWidth={RING - 1} />
             <circle r={MAP_RADIUS + 0.6} fill="none" stroke="url(#map-gold)" strokeWidth={1.5} />
             <circle r={FULL - 0.9} fill="none" stroke="url(#map-gold)" strokeWidth={1.8} />

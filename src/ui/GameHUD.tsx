@@ -1,9 +1,8 @@
-import { portfolioData } from '../config/portfolioData.ts'
 import { audio } from '../game/audio/AudioManager.ts'
 import { startIntro } from '../game/intro.ts'
 import { timeFromClock } from '../game/lighting/timeOfDay.ts'
 import { useI18n } from '../i18n/useI18n.ts'
-import { castleById, useGameStore } from '../store/gameStore.ts'
+import { castleById, GUEST_NAME_LIMIT, useGameStore } from '../store/gameStore.ts'
 import type { GraphicsLevel, HudPanel, TimeOfDay } from '../types/game.ts'
 import { PLACES } from '../config/worldConfig.ts'
 import { showResume } from '../app/route.ts'
@@ -14,6 +13,7 @@ import { InteractionHint } from './InteractionHint.tsx'
 import { LanguageSwitch } from './LanguageSwitch.tsx'
 import { isTouch } from './media.ts'
 import { Minimap } from './Minimap.tsx'
+import { useGuestName } from './useGuestName.ts'
 
 const GRAPHICS: (GraphicsLevel | 'auto')[] = ['auto', 'ultra', 'high', 'medium', 'low']
 const TIMES: TimeOfDay[] = ['morning', 'day', 'evening', 'night']
@@ -33,9 +33,10 @@ export function GameHUD() {
   const timeMode = useGameStore((state) => state.timeMode)
   const musicVolume = useGameStore((state) => state.musicVolume)
   const sfxVolume = useGameStore((state) => state.sfxVolume)
-  const { t, tx, place, fill } = useI18n()
+  const guestName = useGameStore((state) => state.guestName)
+  const riderName = useGuestName()
+  const { t, place, fill } = useI18n()
   const nearby = castleById(nearbyId)
-  const profile = portfolioData.profile
 
   if (phase !== 'playing') return null
 
@@ -48,7 +49,7 @@ export function GameHUD() {
           <section className="panel frame hero-card">
             <HorseIcon />
             <div>
-              <strong>{tx(profile.name)}</strong>
+              <strong>{riderName}</strong>
               <p aria-live="polite">{nearby ? fill(t.hud.atGates, { name: place(nearby.id, nearby.title) }) : t.status[hero.anim]}</p>
             </div>
           </section>
@@ -97,6 +98,19 @@ export function GameHUD() {
           {panel === 'settings' && (
             <section className="panel frame side-panel settings" aria-label={t.hud.settings}>
               <h2>{t.hud.settings}</h2>
+              <label>
+                {t.hud.guestName}
+                <input
+                  type="text"
+                  className="text-field"
+                  value={guestName}
+                  maxLength={GUEST_NAME_LIMIT}
+                  placeholder={riderName}
+                  autoComplete="given-name"
+                  spellCheck={false}
+                  onChange={(event) => useGameStore.getState().setGuestName(event.target.value)}
+                />
+              </label>
               <label>
                 {t.hud.music}
                 <input

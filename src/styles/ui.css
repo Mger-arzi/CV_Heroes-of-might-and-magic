@@ -186,6 +186,57 @@ h1 {
   color: var(--gold-bright);
 }
 
+/* Имя гостя на стартовом экране. */
+.guest-form {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+}
+
+.guest-form label {
+  font-size: 18px;
+  color: var(--gold-bright);
+}
+
+.text-field {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 9px 12px;
+  color: var(--parchment);
+  background: #120d08;
+  border: 1px solid var(--gold-deep);
+  border-radius: 0;
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.5);
+  user-select: text;
+}
+
+.text-field::placeholder {
+  color: #a08f70;
+  opacity: 1;
+}
+
+.text-field[aria-invalid='true'] {
+  border-color: #e0705c;
+}
+
+.guest-form .text-field {
+  width: min(320px, 100%);
+  padding: 12px 14px;
+  font-size: 18px;
+  text-align: center;
+}
+
+.guest-form .game-btn,
+.guest-form .loading-status {
+  margin-top: 6px;
+}
+
+.field-error {
+  margin: 0;
+  font-size: 15px;
+  color: #ffb3a1;
+}
+
 .start-choice {
   display: grid;
   gap: 10px;
@@ -285,7 +336,12 @@ h1 {
   max-width: 320px;
 }
 
+.hero-card div {
+  min-width: 0;
+}
+
 .hero-card strong {
+  overflow-wrap: anywhere;
   color: var(--gold-bright);
 }
 
@@ -463,7 +519,24 @@ input[type='range'] {
   height: var(--map);
   border-radius: 50%;
   pointer-events: auto;
-  filter: drop-shadow(0 8px 14px rgba(0, 0, 0, 0.45));
+  /* Именно box-shadow: он не затемняет игру под прозрачной картой. */
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+
+/* Сквозь землю и кольцо видна игра. Под курсором карта проявляется целиком. */
+.map-disc canvas:first-child { opacity: 0.45; }
+.map-ring { opacity: 0.6; }
+.map-depth { opacity: 0.3; }
+.map-clouds { opacity: 0.4; }
+
+.map-ring,
+.map-depth,
+.map-clouds {
+  transition: opacity 0.25s ease;
+}
+
+@media (hover: hover) {
+  .map-disc:hover :is(canvas:first-child, .map-ring, .map-depth) { opacity: 1; }
 }
 
 /* 53 / 61 — радиус земли к радиусу вместе с кольцом. */
@@ -477,7 +550,7 @@ input[type='range'] {
 }
 
 .map-disc canvas {
-  transition: filter 1.6s ease, opacity 1.6s ease;
+  transition: filter 1.6s ease, opacity 0.25s ease;
 }
 
 .map-disc[data-time='morning'] canvas:first-child { filter: sepia(0.14) brightness(1.04); }
@@ -533,11 +606,27 @@ input[type='range'] {
 
 /* Всё за пределами экрана слегка затемнено. */
 .map-view {
-  fill: rgba(26, 16, 5, 0.26);
+  fill: rgba(26, 16, 5, 0.1);
   stroke: #fff2c9;
   stroke-width: 0.7;
   pointer-events: none;
 }
+
+.map-road {
+  fill: none;
+  stroke: #f5e6bd;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.map-road.is-edge {
+  stroke: rgba(60, 40, 16, 0.75);
+  stroke-width: 2.5;
+}
+
+.map-disc[data-time='night'] .map-road:not(.is-edge) { stroke: #a9a6a0; }
 
 .map-route {
   fill: none;
@@ -771,6 +860,7 @@ input[type='range'] {
 }
 
 .intro-line strong {
+  overflow-wrap: anywhere;
   display: block;
   font-family: 'Palatino Linotype', Palatino, Georgia, serif;
   font-weight: 600;
@@ -790,6 +880,10 @@ input[type='range'] {
 
 .intro-line.is-center strong {
   font-size: clamp(42px, 7vw, 104px);
+}
+
+.intro-line.is-center span {
+  font-size: clamp(18px, 2vw, 28px);
 }
 
 .intro.is-leaving .intro-line {

@@ -16,14 +16,17 @@ export interface UiText {
     seen: string
     restart: string
   }
+  /** Титры вступления. */
+  intro: { guest: string; author: string }
   finale: { title: string; body: string; contact: string; stay: string }
   graphics: { label: string; auto: string; ultra: string; high: string; medium: string; low: string }
   webgl: { title: string; body: string }
   error: { title: string; body: string }
-  loading: { begin: string; resume: string }
+  loading: { begin: string; resume: string; name: string; namePlaceholder: string; nameMissing: string }
   hud: {
     skip: string
     replay: string
+    guestName: string
     atGates: string
     soundOn: string
     soundOff: string
@@ -91,8 +94,9 @@ export const ui: Record<'ru' | 'en', UiText> = {
       seen: 'уже были',
       restart: 'Начать летопись заново',
     },
+    intro: { guest: 'Отправляется в путь', author: 'Портфолио — {name}' },
     finale: {
-      title: 'Королевство пройдено',
+      title: '{name}, королевство пройдено',
       body: 'Вы побывали во всех замках и видели проекты, опыт и навыки. Теперь можно познакомиться лично.',
       contact: 'Написать',
       stay: 'Гулять дальше',
@@ -106,10 +110,11 @@ export const ui: Record<'ru' | 'en', UiText> = {
       title: 'Не удалось загрузить королевство',
       body: 'WebGL не запустился. Попробуйте актуальный браузер для компьютера: Chrome, Edge или Firefox.',
     },
-    loading: { begin: 'Начать путь', resume: 'Коротко, одной страницей' },
+    loading: { begin: 'Начать путь', resume: 'Коротко, одной страницей', name: 'Как вас зовут?', namePlaceholder: 'Ваше имя', nameMissing: 'Напишите имя, и отправимся в путь.' },
     hud: {
       skip: 'Пропустить вступление',
       replay: 'Показать вступление',
+      guestName: 'Ваше имя',
       atGates: 'У ворот — {name}',
       soundOn: 'Звук вкл.',
       soundOff: 'Звук выкл.',
@@ -208,8 +213,9 @@ export const ui: Record<'ru' | 'en', UiText> = {
       seen: 'visited',
       restart: 'Start the chronicle again',
     },
+    intro: { guest: 'Sets out on a journey', author: 'Portfolio of {name}' },
     finale: {
-      title: 'The kingdom is explored',
+      title: '{name}, the kingdom is explored',
       body: 'You have been to every castle and seen the projects, experience and skills. Now let us meet in person.',
       contact: 'Get in touch',
       stay: 'Keep exploring',
@@ -223,10 +229,11 @@ export const ui: Record<'ru' | 'en', UiText> = {
       title: 'The kingdom could not be loaded',
       body: 'WebGL failed to start. Try a current desktop browser such as Chrome, Edge or Firefox.',
     },
-    loading: { begin: 'Begin the journey', resume: 'Short version on one page' },
+    loading: { begin: 'Begin the journey', resume: 'Short version on one page', name: 'What is your name?', namePlaceholder: 'Your name', nameMissing: 'Enter your name to begin the journey.' },
     hud: {
       skip: 'Skip intro',
       replay: 'Watch the intro',
+      guestName: 'Your name',
       atGates: 'At the gates of {name}',
       soundOn: 'Sound on',
       soundOff: 'Sound off',

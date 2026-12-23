@@ -1,69 +1,7 @@
-import { useMemo } from 'react'
-import { useGLTF } from '@react-three/drei'
 import { CylinderGeometry, DoubleSide, MeshLambertMaterial, PlaneGeometry, SphereGeometry } from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import type { CastleStyle } from '../../types/game.ts'
 import { mat } from '../materials.ts'
 import { visual } from '../motion.ts'
-import { useKit } from '../world/kit.ts'
-import { prepareBuilding } from './building.ts'
-import { Windows } from './Windows.tsx'
-
-const WIDTH = 11
-
-/** Своя модель и свой геральдический цвет у каждого замка. */
-const CASTLES: Record<CastleStyle, { file: string; accent: string }> = {
-  azure: { file: '/models/castles/castle-stone.glb', accent: '#2c5fa3' },
-  timber: { file: '/models/castles/castle-wood.glb', accent: '#3c7a3f' },
-  sand: { file: '/models/castles/castle-fortress.glb', accent: '#c08a2b' },
-  river: { file: '/models/castles/castle-wood.glb', accent: '#2f7f86' },
-  fortress: { file: '/models/castles/castle-fortress.glb', accent: '#7a3b74' },
-  mage: { file: '/models/castles/castle-stone.glb', accent: '#6a4aa3' },
-  ivory: { file: '/models/castles/castle-gate.glb', accent: '#a3282f' },
-}
-
-for (const style of ['azure', 'timber', 'sand', 'ivory'] as const) useGLTF.preload(CASTLES[style].file)
-
-export function GlbCastle({ style, width = WIDTH }: { style: CastleStyle; width?: number }) {
-  const { file, accent } = CASTLES[style]
-  const { scene } = useGLTF(file)
-  const castle = useMemo(() => prepareBuilding(scene, width, true, accent), [scene, width, accent])
-  return (
-    <group>
-      <primitive object={castle.model} />
-      <Windows items={castle.windows} />
-      <Banner x={-2.1} z={castle.depth / 2 + 0.7} color={accent} />
-      <Banner x={2.1} z={castle.depth / 2 + 0.7} color={accent} />
-      {style === 'ivory' && <Courtyard />}
-    </group>
-  )
-}
-
-/** Городок внутри стен замка-крепости с пустым двором. */
-function Courtyard() {
-  const kit = useKit()
-  const houses = [
-    { name: 'building_home_B_red', x: 0.4, z: -2.1, turn: 0, size: 2.5 },
-    { name: 'building_home_A_red', x: -2.5, z: -0.3, turn: Math.PI / 2, size: 2.1 },
-    { name: 'building_home_A_red', x: 2.7, z: -0.1, turn: -Math.PI / 2, size: 2 },
-  ]
-  return (
-    <group>
-      {houses.map((house) => (
-        <mesh
-          key={house.x}
-          geometry={kit.geometry(house.name)}
-          material={kit.material}
-          position={[house.x, 0, house.z]}
-          rotation={[0, house.turn, 0]}
-          scale={house.size}
-          castShadow
-          receiveShadow
-        />
-      ))}
-    </group>
-  )
-}
 
 const clothShape = (() => {
   const cloth = new PlaneGeometry(0.78, 1.7, 4, 6)
@@ -118,7 +56,8 @@ function clothMaterial(color: string): MeshLambertMaterial {
   return material
 }
 
-function Banner({ x, z, color }: { x: number; z: number; color: string }) {
+/** Знамя на древке у ворот. */
+export function Banner({ x, z, color }: { x: number; z: number; color: string }) {
   return (
     <group position={[x, 0, z]}>
       <mesh geometry={poleShape} material={poleMaterial} castShadow />

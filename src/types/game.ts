@@ -18,9 +18,6 @@ export type CastleStyle =
   | 'azure'
   | 'timber'
   | 'sand'
-  | 'river'
-  | 'fortress'
-  | 'mage'
   | 'ivory'
 
 export type CastleSection = 'project' | 'experience' | 'skills' | 'contact'

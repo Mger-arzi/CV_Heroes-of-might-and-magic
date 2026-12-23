@@ -181,8 +181,7 @@ export interface SiteConfig {
   /** Место у входа, куда приезжает всадник. */
   approach: Point
   position: Point
-  model: string
-  /** Самая длинная сторона модели, в мировых единицах. */
+  /** Высота постройки в мировых единицах. От неё считаются площадка и подпись. */
   size: number
 }
 
@@ -193,7 +192,6 @@ export const SITES: SiteConfig[] = [
     section: 'experience',
     approach: ROAD_NODES.experience,
     position: place(40, -46),
-    model: '/models/landmarks/bell-tower.glb',
     size: 8.4,
   },
   {
@@ -202,7 +200,6 @@ export const SITES: SiteConfig[] = [
     section: 'skills',
     approach: ROAD_NODES.skills,
     position: place(0, -48),
-    model: '/models/landmarks/temple.glb',
     size: 9.2,
   },
   {
@@ -211,7 +208,6 @@ export const SITES: SiteConfig[] = [
     section: 'contact',
     approach: ROAD_NODES.contact,
     position: place(50, 38),
-    model: '/models/castles/castle-keep.glb',
     size: 12,
   },
 ]
@@ -231,7 +227,7 @@ export const LANDMARKS = [
 ]
 
 export interface HouseConfig extends Point {
-  kind: 'home' | 'manor' | 'watermill'
+  kind: 'home' | 'manor' | 'watermill' | 'tavern'
   /** Куда смотрит фасад. */
   face: Point
 }
@@ -249,6 +245,7 @@ export const HOUSES: HouseConfig[] = [
   { kind: 'home', x: -17, z: 32, face: { x: -13, z: 34 } },
   { kind: 'manor', x: -19.5, z: 36, face: { x: -13, z: 34 } },
   { kind: 'watermill', x: -25.2, z: 8.4, face: { x: -22, z: 4 } },
+  { kind: 'tavern', x: -11.6, z: -3.6, face: ROAD_NODES.west },
 ]
 
 export const PEAKS = [
