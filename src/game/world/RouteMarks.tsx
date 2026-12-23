@@ -1,11 +1,13 @@
 import { useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { Color, DoubleSide, Float32BufferAttribute, MeshBasicMaterial, Object3D, Shape, ShapeGeometry, type Group, type InstancedMesh } from 'three'
+import { Color, DoubleSide, Float32BufferAttribute, MeshBasicMaterial, Object3D, Shape, ShapeGeometry, type InstancedMesh } from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { useGameStore } from '../../store/gameStore.ts'
+import { once } from '../math.ts'
 import { motion } from '../motion.ts'
 import { surfaceY } from './height.ts'
-import { useKit } from './kit.ts'
+import { pennantMaterial, pennantShape } from '../castles/pennants.ts'
+import { facetMaterial, goalPoleShape } from './shapes.ts'
 
 const STEP = 1.5
 const LIMIT = 160
@@ -27,14 +29,13 @@ function chevron(size: number, lift: number, hex: string) {
 const arrow = mergeGeometries([chevron(1.4, 0, '#3b1708'), chevron(1, 0.02, '#ffb52e')])
 const arrowMaterial = new MeshBasicMaterial({ vertexColors: true, side: DoubleSide })
 const mark = new Object3D()
+const goalFlag = once(() => ({ pole: goalPoleShape(), cloth: pennantShape([{ x: 0, y: 1.68, z: 0 }]), fabric: pennantMaterial('#c22f33') }))
 
 /** Маршрут стрелками по дороге. Пройденные стрелки исчезают, на цели стоит флаг. */
 export function RouteMarks() {
   const path = useGameStore((state) => state.path)
   const goal = useGameStore((state) => state.destination)
-  const kit = useKit()
   const ref = useRef<InstancedMesh>(null)
-  const flag = useRef<Group>(null)
   const spots = useMemo(() => {
     const items: { x: number; z: number; yaw: number }[] = []
     let left = STEP
@@ -53,9 +54,8 @@ export function RouteMarks() {
   }, [path])
   const passed = useRef({ spots, count: 0 })
 
-  useFrame(({ clock }) => {
+  useFrame(() => {
     const mesh = ref.current
-    if (flag.current) flag.current.position.y = Math.sin(clock.elapsedTime * 2.4) * 0.06
     if (!mesh) return
     if (passed.current.spots !== spots) passed.current = { spots, count: 0 }
     const state = passed.current
@@ -79,9 +79,8 @@ export function RouteMarks() {
       <instancedMesh ref={ref} args={[arrow, arrowMaterial, LIMIT]} frustumCulled={false} raycast={() => null} />
       {goal && (
         <group position={[goal.x, surfaceY(goal.x, goal.z), goal.z]}>
-          <group ref={flag}>
-            <mesh geometry={kit.geometry('flag_red')} material={kit.material} scale={5} rotation={[0, Math.PI / 4, 0]} castShadow raycast={() => null} />
-          </group>
+          <mesh geometry={goalFlag().pole} material={facetMaterial} castShadow raycast={() => null} />
+          <mesh geometry={goalFlag().cloth} material={goalFlag().fabric} rotation={[0, -Math.PI / 4, 0]} castShadow raycast={() => null} />
         </group>
       )}
     </group>

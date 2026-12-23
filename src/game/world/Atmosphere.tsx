@@ -15,8 +15,9 @@ import { HALF, HOUSES, LANDMARKS } from '../../config/worldConfig.ts'
 import { mulberry32, smoothstep } from '../math.ts'
 import { motion, visual } from '../motion.ts'
 import { surfaceY } from './height.ts'
-import { useKit } from './kit.ts'
+import { cloudShape } from './shapes.ts'
 import { TAVERN_CHIMNEY } from './tavernShape.ts'
+import { villageHouses } from './villageShapes.ts'
 
 /** Дым, пыльца, светлячки и облака. Всё считает видеокарта по общему времени. */
 export function Atmosphere() {
@@ -37,10 +38,12 @@ const softDot = `
 function Smoke() {
   const { geometry, material } = useMemo(() => {
     const rand = mulberry32(5)
-    const sources: [number, number, number, number][] = HOUSES.filter((house) => house.kind !== 'watermill').map((house) => {
-      const yaw = Math.atan2(house.face.x - house.x, house.face.z - house.z)
-      // Труба стоит у задней стены дома.
-      const [side, top, front] = house.kind === 'tavern' ? TAVERN_CHIMNEY : house.kind === 'manor' ? [0.29, 3.15, -0.9] : [0, 2.3, -0.87]
+    const sources: [number, number, number, number][] = [
+      ...HOUSES.filter((house) => house.kind === 'tavern').map((house) => ({ x: house.x, z: house.z, yaw: Math.atan2(house.face.x - house.x, house.face.z - house.z), chimney: TAVERN_CHIMNEY })),
+      ...villageHouses().map(({ item, chimney }) => ({ x: item.x, z: item.z, yaw: item.rot, chimney })),
+    ].map((house): [number, number, number, number] => {
+      const { yaw } = house
+      const [side, top, front] = house.chimney
       const x = house.x + Math.cos(yaw) * side + Math.sin(yaw) * front
       const z = house.z - Math.sin(yaw) * side + Math.cos(yaw) * front
       return [x, surfaceY(house.x, house.z) + top, z, 0.7]
@@ -171,9 +174,9 @@ const cloud = new Object3D()
 
 /** Облака плывут над окраинами и тают, когда камера опускается, чтобы не закрывать дорогу. */
 function Clouds() {
-  const kit = useKit()
+  const geometry = useMemo(() => cloudShape(), [])
   const ref = useRef<InstancedMesh>(null)
-  const material = useMemo(() => new MeshLambertMaterial({ color: '#ffffff', transparent: true, depthWrite: false }), [])
+  const material = useMemo(() => new MeshLambertMaterial({ vertexColors: true, transparent: true }), [])
   const seeds = useMemo(() => {
     const rand = mulberry32(31)
     return Array.from({ length: CLOUDS }, (_, i) => ({
@@ -204,5 +207,5 @@ function Clouds() {
     mesh.instanceMatrix.needsUpdate = true
   })
   useEffect(() => () => material.dispose(), [material])
-  return <instancedMesh ref={ref} args={[kit.geometry('cloud_big'), material, CLOUDS]} frustumCulled={false} raycast={() => null} />
+  return <instancedMesh ref={ref} args={[geometry, material, CLOUDS]} frustumCulled={false} raycast={() => null} />
 }

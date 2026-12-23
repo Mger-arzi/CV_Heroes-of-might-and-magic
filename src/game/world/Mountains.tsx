@@ -3,11 +3,11 @@ import { mulberry32, once } from '../math.ts'
 import { distanceToRiver } from '../navigation/waterMath.ts'
 import { heightAt } from './height.ts'
 import { Instances } from './Instances.tsx'
-import { useKit } from './kit.ts'
 import { getNature, type InstanceItem } from './scatter.ts'
-import { facetMaterial, peakShape } from './shapes.ts'
+import { mountainShape, rockShapes } from './rockShapes.ts'
+import { facetMaterial } from './shapes.ts'
 
-const ROCKS = ['rock_single_B', 'rock_single_C', 'rock_single_E']
+const ROCK_KINDS = 4
 const STONE: [number, number, number][] = [[1.06, 1.02, 0.94], [0.9, 0.88, 0.84], [1.16, 1.1, 1]]
 
 /** Горные вершины по краям карты и гряда на горизонте. */
@@ -38,22 +38,20 @@ const ranges = once((): InstanceItem[][] => {
   return groups
 })
 
-const peakShapes = once(() => [peakShape(3, true), peakShape(8, false), peakShape(21, true)])
+const peakShapes = once(() => [mountainShape(3, 0.5), mountainShape(8, 0.74), mountainShape(21, 0.56)])
 
-const scatteredStones = once(() => ROCKS.map((_, slot) => getNature().rocks.filter((__, index) => index % ROCKS.length === slot)))
+const scatteredRocks = once(() => rockShapes().map((shape, slot) => ({ shape, items: getNature().rocks.filter((_, index) => index % ROCK_KINDS === slot) })))
 
 export function Mountains() {
-  const kit = useKit()
   const peaks = ranges()
   const shapes = peakShapes()
-  const stones = scatteredStones()
   return (
     <group>
       {peaks.map((items, index) => (
         <Instances key={index} items={items} geometry={shapes[index]} material={facetMaterial} castShadow receiveShadow />
       ))}
-      {ROCKS.map((name, slot) => (
-        <Instances key={name} items={stones[slot]} geometry={kit.geometry(name)} material={kit.material} size={4.4} tints={STONE} castShadow receiveShadow />
+      {scatteredRocks().map(({ shape, items }, slot) => (
+        <Instances key={slot} items={items} geometry={shape} material={facetMaterial} tints={STONE} castShadow receiveShadow />
       ))}
     </group>
   )

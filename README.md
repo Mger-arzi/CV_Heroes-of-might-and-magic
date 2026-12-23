@@ -76,8 +76,13 @@ npm run preview
 - Тексты интерфейса на русском и английском: `src/i18n/messages.ts`.
 - Карта, дороги, замки и дома: `src/config/worldConfig.ts`. После правок запустите `node scripts/validate-world.ts`: он проверит, что до всех замков можно доехать.
 - Пути к моделям и звукам: `src/config/assets.ts`.
-- Все четыре замка собраны кодом: набор деталей (стены, башни, частокол, купола, дома) в `src/game/castles/masonry.ts`, сами замки рядом в `azureCastle.ts`, `timberCastle.ts`, `sandCastle.ts`, `ivoryCastle.ts`, список с цветами и знамёнами в `builtCastles.ts`.
+- Все четыре замка собраны кодом: набор деталей (стены, башни, купола, крылья, дома) в `src/game/castles/masonry.ts`, сами замки рядом в `azureCastle.ts`, `wingedCastle.ts`, `sandCastle.ts`, `ivoryCastle.ts`, список с цветами и знамёнами в `builtCastles.ts`.
 - «Опыт», «Навыки» и «Контакты» собраны из тех же деталей: `src/game/sites/experienceTower.ts`, `skillsTemple.ts`, `contactTower.ts`, список в `builtSites.ts`.
+- Горы и камни собраны кодом: `src/game/world/rockShapes.ts`. Деревья: `src/game/world/treeShapes.ts`. Где они стоят — `src/game/world/scatter.ts`.
+- Дома, мельницы, колодец, руины, бочки и тачки собраны кодом: `src/game/world/villageShapes.ts`. Место домов — `HOUSES`, мельницы, колодца и руин — `LANDMARKS` в `src/config/worldConfig.ts`.
+- Жители собраны кодом: `src/game/characters/people.ts`. Кто где стоит и по каким дорогам ходит — `Characters.tsx` рядом.
+- Поля, луг с овцами и водопад: `FIELDS`, `PASTURE` и `WATERFALL` в `src/config/worldConfig.ts`. Фигуры — `src/game/world/farmShapes.ts`, `Waterfall.tsx`, лодка — `Boat.tsx`.
+- Облака, камыш, кувшинки и флажок маршрута: `src/game/world/shapes.ts`.
 - Таверна собрана кодом, без файла модели: `src/game/world/tavernShape.ts`. Место — запись `tavern` в `HOUSES`, `src/config/worldConfig.ts`.
 
 ## Как устроено
@@ -90,7 +95,7 @@ npm run preview
 
 ## Модели
 
-Источники и лицензии: `public/models/README.txt`. Файлы рыцаря и набора построек собирает `scripts/build-models.mjs`.
+Источники и лицензии: `public/models/README.txt`. Файл рыцаря собирает `scripts/build-models.mjs`.
 
 ## Что осталось заполнить
 

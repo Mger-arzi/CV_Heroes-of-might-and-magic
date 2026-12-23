@@ -169,7 +169,8 @@ export function DayNightCycle() {
     // Тени можно считать через кадр: на глаз это незаметно, а видеокарте вдвое легче.
     gl.shadowMap.autoUpdate = false
     frame.current += 1
-    if (frame.current % SHADOWS[level].every === 0) gl.shadowMap.needsUpdate = true
+    // После смены качества карты теней ещё нет. Без неё земля и замки не рисуются, поэтому ждать нельзя.
+    if (frame.current % SHADOWS[level].every === 0 || !light.shadow.map) gl.shadowMap.needsUpdate = true
     sky.color.copy(bag.sky)
     sky.groundColor.copy(bag.ground)
     sky.intensity = strength.current.ambient

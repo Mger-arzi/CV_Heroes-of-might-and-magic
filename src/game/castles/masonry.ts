@@ -1,4 +1,4 @@
-import { BoxGeometry, Color, ConeGeometry, CylinderGeometry, ExtrudeGeometry, Float32BufferAttribute, IcosahedronGeometry, LatheGeometry, Quaternion, Shape, TorusGeometry, Vector2, Vector3, type BufferGeometry } from 'three'
+import { BoxGeometry, Color, ConeGeometry, CylinderGeometry, ExtrudeGeometry, Float32BufferAttribute, IcosahedronGeometry, LatheGeometry, Quaternion, RingGeometry, Shape, TorusGeometry, Vector2, Vector3, type BufferGeometry } from 'three'
 import { mulberry32 } from '../math.ts'
 import type { InstanceItem } from '../world/scatter.ts'
 import { joined, tinted } from '../world/shapes.ts'
@@ -9,8 +9,6 @@ const OAK = '#5b3d25'
 const OAK_DARK = '#3f2919'
 const IRON = '#3b3734'
 const GOLD = '#e3b548'
-const SHINGLE = ['#b9854a', '#a97540', '#c69356', '#9b6a38']
-const LOGS = ['#8f6539', '#7f5730', '#9a6f42', '#755029']
 /** Доски срубов и деревянных домов. */
 export const PLANKS = ['#94683d', '#855b33', '#a07346', '#7a522d']
 
@@ -36,10 +34,12 @@ export interface Pennant {
 /** Готовый замок: одна склеенная фигура и списки того, что светится или колышется. */
 export interface CastlePlan {
   body: BufferGeometry
-  lamps: BufferGeometry
+  lamps: BufferGeometry | null
   glass: BufferGeometry | null
   /** Полированное золото: купола и их шпили. */
   gold: BufferGeometry | null
+  /** Проёмы, залитые светом: сияют и днём. */
+  radiance: BufferGeometry | null
   windows: InstanceItem[]
   pennants: Pennant[]
 }
@@ -71,6 +71,7 @@ export interface WallOptions {
 export class Mason {
   private readonly parts: BufferGeometry[] = []
   private readonly lampParts: BufferGeometry[] = []
+  private readonly radiantParts: BufferGeometry[] = []
   private readonly glassParts: BufferGeometry[] = []
   private readonly goldParts: BufferGeometry[] = []
   private windows: InstanceItem[] = []
@@ -85,12 +86,12 @@ export class Mason {
 
   finish(): CastlePlan {
     const some = (list: BufferGeometry[]) => (list.length ? joined(list) : null)
-    return { body: joined(this.parts), lamps: joined(this.lampParts), glass: some(this.glassParts), gold: some(this.goldParts), windows: this.windows, pennants: this.pennants }
+    return { body: joined(this.parts), lamps: some(this.lampParts), glass: some(this.glassParts), gold: some(this.goldParts), radiance: some(this.radiantParts), windows: this.windows, pennants: this.pennants }
   }
 
   /** Ставит всё, что построит `draw`, в точку с поворотом. Внутри `draw` координаты местные. */
   place(x: number, z: number, turn: number, draw: () => void, y = 0) {
-    const lists = [this.parts, this.lampParts, this.glassParts, this.goldParts]
+    const lists = [this.parts, this.lampParts, this.glassParts, this.goldParts, this.radiantParts]
     const marks = lists.map((list) => list.length)
     const [windows, pennants] = [this.windows, this.pennants]
     this.windows = []
@@ -266,6 +267,13 @@ export class Mason {
     this.box([0.05, 0.05, 0.3], [x, y + 0.27, z - 0.12], IRON)
   }
 
+  /** Маленький подвесной фонарь: точка — середина стекла. */
+  lampAt(x: number, y: number, z: number) {
+    this.lampParts.push(new BoxGeometry(0.1, 0.15, 0.1).translate(x, y, z))
+    this.add(new ConeGeometry(0.105, 0.09, 4).rotateY(Math.PI / 4).translate(x, y + 0.12, z), IRON)
+    this.box([0.02, 0.14, 0.02], [x, y + 0.22, z], IRON)
+  }
+
   /** Круглое окно с каменным переплётом, лицом вперёд. */
   rose(x: number, y: number, z: number, radius: number) {
     this.glassParts.push(new CylinderGeometry(radius, radius, 0.04, 16).rotateX(Math.PI / 2).translate(x, y, z))
@@ -375,61 +383,11 @@ export class Mason {
     this.box([0.09, rise, 0.06], [x, height + rise / 2, z + depth / 2 + 0.02], OAK)
   }
 
-  /** Частокол: заострённые брёвна, перекладины и помост изнутри. */
-  palisade(from: Flat, to: Flat, height: number, outward: Flat) {
-    const length = Math.hypot(to[0] - from[0], to[1] - from[1])
-    const turn = Math.atan2(outward[0], outward[1])
-    const count = Math.round(length / 0.33)
-    this.place((from[0] + to[0]) / 2, (from[1] + to[1]) / 2, turn, () => {
-      for (let i = 0; i < count; i += 1) {
-        const x = -length / 2 + ((i + 0.5) * length) / count
-        const tall = height + (this.rand() - 0.5) * 0.28
-        const color = this.pick(LOGS)
-        this.add(new CylinderGeometry(0.15, 0.17, tall + 1, 6, 1, true).translate(x, (tall - 1) / 2, 0), color, '#4a3220')
-        this.add(new ConeGeometry(0.155, 0.36, 6, 1, true).translate(x, tall + 0.18, 0), '#c79a62', color)
-      }
-      for (const y of [height * 0.32, height * 0.78]) this.box([length, 0.13, 0.1], [0, y, 0.18], OAK, OAK_DARK)
-      this.box([length, 0.09, 0.72], [0, height - 0.72, -0.5], '#a47a4c', '#6f4c2b')
-      const props = Math.max(2, Math.round(length / 1.5))
-      for (let i = 0; i < props; i += 1) {
-        const x = -length / 2 + ((i + 0.5) * length) / props
-        this.strut([x, 0, -0.78], [x, height - 0.72, -0.78], 0.14)
-      }
-    })
-  }
-
-  /** Сруб на каменном подклете: сторожевая башня с нависающей площадкой и четырёхскатной крышей. */
-  logTower(x: number, z: number, turn: number, { half, height, roof, pennant = true }: { half: number; height: number; roof: number; pennant?: boolean }) {
-    this.place(x, z, turn, () => {
-      const wide = half * 2
-      const floor = height - 1.15
-      this.box([wide + 0.3, 1.9, wide + 0.3], [0, -0.35, 0], ...this.palette.plinth)
-      this.block([wide + 0.16, 0.75, wide + 0.16], [0, 0, 0])
-      this.block([wide, floor, wide], [0, 0, 0], 0, PLANKS, [9, 0.24])
-      const post = half + 0.02
-      for (const sx of [-1, 1]) for (const sz of [-1, 1]) this.strut([sx * post, 0, sz * post], [sx * post, height, sz * post], 0.24)
-      for (const side of [0, 1, 2, 3]) {
-        const part = new BoxGeometry(0.1, Math.hypot(wide, floor - 1) - 0.1, 0.07).rotateZ(Math.atan2(wide, floor - 1)).translate(0, 0.85 + (floor - 1) / 2, half + 0.03)
-        this.add(part.rotateY((side * Math.PI) / 2), OAK, OAK_DARK)
-      }
-      // Площадка дозорных: перила, столбы, крыша.
-      const out = half + 0.24
-      this.box([out * 2 + 0.1, 0.14, out * 2 + 0.1], [0, floor, 0], '#a47a4c', OAK_DARK)
-      this.block([out * 2, 0.52, out * 2], [0, floor + 0.06, 0], 0, PLANKS, [0.3, 9])
-      this.box([out * 2 + 0.08, 0.08, out * 2 + 0.08], [0, floor + 0.6, 0], OAK)
-      for (const sx of [-1, 1]) for (const sz of [-1, 1]) this.strut([sx * out * 0.93, floor, sz * out * 0.93], [sx * out * 0.93, height + 0.05, sz * out * 0.93], 0.16)
-      this.box([out * 1.5, height - floor - 0.55, out * 1.5], [0, (height + floor + 0.55) / 2, 0], '#3b291b')
-      this.spire(0, height, 0, (out + 0.3) * Math.SQRT2, roof, 4, 0, 1, SHINGLE)
-      if (pennant) this.mast(0, height + roof - 0.1, 0, 0.85)
-      this.window(0, floor * 0.62, half + 0.05, 0)
-    })
-  }
-
   /** Дом с крутой черепичной крышей. Конёк вдоль z, лицом вперёд. */
-  house({ width, depth, height, rise, walls, rows = 5, columns = 6, horns = false, stone = false }: { width: number; depth: number; height: number; rise: number; walls: string[]; rows?: number; columns?: number; horns?: boolean; stone?: boolean }) {
+  house({ width, depth, height, rise, walls, rows = 5, columns = 6, horns = false, stone = false, plinth = true }: { width: number; depth: number; height: number; rise: number; walls: string[]; rows?: number; columns?: number; horns?: boolean; stone?: boolean; plinth?: boolean }) {
     // У каменного дома кладка вместо досок и светлые рёбра вместо балок.
     const [beam, shade] = stone ? this.palette.trim : [OAK, OAK_DARK]
-    this.box([width + 0.14, 1.4, depth + 0.14], [0, -0.42, 0], ...this.palette.plinth)
+    if (plinth) this.box([width + 0.14, 1.4, depth + 0.14], [0, -0.42, 0], ...this.palette.plinth)
     this.block([width, height, depth], [0, 0, 0], 0, walls, stone ? undefined : [9, 0.26])
     const gable = new Shape()
     gable.moveTo(-width / 2, 0)
@@ -459,6 +417,85 @@ export class Mason {
     for (const x of [-1, 1]) for (const z of [-1, 1]) this.strut([x * (width / 2), 0, z * (depth / 2)], [x * (width / 2), height, z * (depth / 2)], 0.13, beam, shade)
     this.box([width + 0.06, 0.1, 0.09], [0, height, depth / 2 + 0.02], beam, shade)
     this.box([width + 0.06, 0.1, 0.09], [0, height, -depth / 2 - 0.02], beam, shade)
+  }
+
+  /** Полированное золото: статуи, звёзды, каймы. */
+  gild(part: BufferGeometry) {
+    this.goldParts.push(part.index ? part.toNonIndexed() : part)
+  }
+
+  /** Проём, залитый светом. */
+  glow(part: BufferGeometry) {
+    this.radiantParts.push(part)
+  }
+
+  /** Круглая мощёная площадь. */
+  plaza(x: number, z: number, radius: number, y = 0.06, colors = ['#a59d8d', '#b2aa99', '#99917f', '#bdb5a4']) {
+    this.mottled(new RingGeometry(0.02, radius, Math.round(radius * 9), Math.round(radius * 2.2)).rotateX(-Math.PI / 2).translate(x, y, z), colors)
+    this.add(new CylinderGeometry(radius, radius, DEEP, Math.round(radius * 9), 1, true).translate(x, y - DEEP / 2, z), ...this.palette.plinth)
+  }
+
+  /** Перья веером в одну сторону: `side` — левое или правое крыло. Нуль у плеча. */
+  static wing(side: number, reach: number, feathers: number, from: number, to: number): BufferGeometry[] {
+    const parts: BufferGeometry[] = []
+    for (const layer of [0, 1]) {
+      for (let i = 0; i < feathers - layer * 2; i += 1) {
+        const t = i / (feathers - 1 - layer * 2)
+        const long = reach * (1 - t * 0.5) * (layer ? 0.6 : 1)
+        const feather = new IcosahedronGeometry(1, 1).scale(reach * 0.085, long / 2, reach * 0.035).translate(0, long / 2, 0)
+        parts.push(feather.rotateZ(-side * (from + (to - from) * t)).translate(side * reach * 0.06, 0, layer * reach * 0.045))
+      }
+    }
+    return parts
+  }
+
+  /** Круглая стена, сужающаяся кверху. С красками камня видна кладка. */
+  drum(x: number, y: number, z: number, { low, high, tall, sides = 10, colors = this.palette.stones }: { low: number; high: number; tall: number; sides?: number; colors?: string[] }) {
+    this.mottled(new CylinderGeometry(high, low, tall, sides, Math.max(1, Math.round(tall / 0.24)), true).translate(x, y + tall / 2, z), colors)
+  }
+
+  /** Окно с деревянной рамой и переплётом. По желанию со ставнями и ящиком цветов. */
+  casement(x: number, y: number, z: number, turn: number, { half = [0.17, 0.19], shutters, flowers = false }: { half?: Flat; shutters?: string; flowers?: boolean } = {}) {
+    const [w, h] = half
+    this.place(x, z, turn, () => {
+      this.glassParts.push(new BoxGeometry(w * 2, h * 2, 0.04).translate(0, 0, 0.02))
+      for (const side of [-1, 1]) {
+        this.box([0.055, h * 2 + 0.11, 0.09], [side * (w + 0.025), 0, 0.03], OAK, OAK_DARK)
+        this.box([w * 2 + 0.1, 0.055, 0.1], [0, side * (h + 0.025), 0.03], OAK, OAK_DARK)
+        if (shutters) {
+          this.box([w * 0.95, h * 2 + 0.06, 0.04], [side * (w * 1.5 + 0.07), 0, 0.045], shutters)
+          for (const dy of [-0.55, 0.55]) this.box([w * 0.95, 0.03, 0.02], [side * (w * 1.5 + 0.07), dy * h, 0.075], OAK_DARK)
+        }
+      }
+      this.box([0.028, h * 2, 0.03], [0, 0, 0.04], OAK_DARK)
+      this.box([w * 2, 0.028, 0.03], [0, 0, 0.04], OAK_DARK)
+      if (!flowers) return
+      this.box([w * 2 + 0.12, 0.1, 0.13], [0, -h - 0.11, 0.1], '#8a6440', OAK)
+      for (let i = 0; i < 4; i += 1) this.add(new IcosahedronGeometry(0.062, 0).translate(-w + 0.03 + (i * (w * 2 - 0.06)) / 3, -h - 0.02, 0.12), this.pick(['#d9534a', '#f0c45c', '#f4ecdc', '#c56bb0']), '#4f7a35')
+    }, y)
+  }
+
+  /** Дощатая дверь в каменной раме, к ней ступени. Ноль — порог, лицом вперёд. */
+  door(x: number, y: number, z: number, turn: number, { steps = 3, color = '#7a4e2b', lamp = 0.36 }: { steps?: number; color?: string; lamp?: number } = {}) {
+    this.place(x, z, turn, () => {
+      for (const side of [-1, 1]) for (let row = 0; row < 3; row += 1) this.box([row % 2 ? 0.1 : 0.15, 0.25, 0.1], [side * 0.27, 0.125 + row * 0.25, 0.03], this.palette[row % 2 ? 'trim' : 'mid'][0])
+      this.box([0.72, 0.12, 0.13], [0, 0.81, 0.04], ...this.palette.trim)
+      this.box([0.42, 0.75, 0.05], [0, 0.375, 0.04], color, OAK_DARK)
+      for (const dx of [-0.07, 0.07]) this.box([0.014, 0.73, 0.02], [dx, 0.375, 0.06], OAK_DARK)
+      for (const dy of [0.17, 0.58]) this.box([0.34, 0.04, 0.02], [-0.03, dy, 0.07], IRON)
+      this.add(new IcosahedronGeometry(0.03, 0).translate(0.14, 0.38, 0.08), GOLD)
+      for (let i = 0; i < steps; i += 1) this.box([0.66 + i * 0.12, 0.7, 0.2], [0, -0.37 - i * 0.13, 0.14 + i * 0.18], ...this.palette[i % 2 ? 'mid' : 'trim'])
+      if (!lamp) return
+      this.lampAt(lamp + 0.08, 0.68, 0.16)
+      this.box([0.03, 0.03, 0.18], [lamp + 0.08, 0.9, 0.09], IRON)
+    }, y)
+  }
+
+  /** Каменная труба от фундамента до верха, с карнизом и глиняными горшками. */
+  chimney(x: number, z: number, top: number, from = -0.9, wide = 0.36) {
+    this.block([wide, top - from - 0.16, wide], [x, from, z], 0, this.palette.stones, [0.2, 0.17])
+    this.box([wide + 0.13, 0.1, wide + 0.13], [x, top - 0.13, z], ...this.palette.trim)
+    for (const dx of [-0.08, 0.08]) this.add(new CylinderGeometry(0.055, 0.07, 0.16, 6).translate(x + dx, top, z), '#a5533c', '#7c3a2a')
   }
 
   /** Купол с перехватом у основания. Полированный, с шаром на шпиле. */

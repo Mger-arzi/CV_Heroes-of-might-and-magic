@@ -16,7 +16,7 @@ export type RoadKind = 'dirt' | 'stone' | 'path' | 'bridge'
 
 export type CastleStyle =
   | 'azure'
-  | 'timber'
+  | 'winged'
   | 'sand'
   | 'ivory'
 

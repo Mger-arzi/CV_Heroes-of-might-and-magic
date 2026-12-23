@@ -148,7 +148,7 @@ export const CASTLES: CastleConfig[] = [
     title: 'Castle of Projects II',
     section: 'project',
     projectId: 'project-02',
-    style: 'timber',
+    style: 'winged',
     approach: ROAD_NODES.p2,
     position: place(53.2, -12.6),
     size: 16,
@@ -247,6 +247,33 @@ export const HOUSES: HouseConfig[] = [
   { kind: 'watermill', x: -25.2, z: 8.4, face: { x: -22, z: 4 } },
   { kind: 'tavern', x: -11.6, z: -3.6, face: ROAD_NODES.west },
 ]
+
+export interface FieldConfig extends Point {
+  width: number
+  depth: number
+  turn: number
+  /** Где стоит работник: сдвиг от середины поля. */
+  reaper: Point
+}
+
+/** Пшеничные поля: одно у деревни под Лазурным замком, другое за ветряной мельницей. */
+export const FIELDS: FieldConfig[] = [
+  { x: -12.6, z: -12.6, width: 8.4, depth: 5, turn: 0.2, reaper: { x: 2.9, z: 1.2 } },
+  { x: 37.6, z: 29.2, width: 6.6, depth: 5.6, turn: -0.3, reaper: { x: -2, z: 1.6 } },
+]
+
+/** Луг, где пасутся овцы. Стог, поилку и пастуха они обходят: `size` — сколько места те занимают. */
+export const PASTURE = {
+  x: -36.5,
+  z: 14.6,
+  radius: 4.6,
+  stack: { x: -39.3, z: 12, size: 1 },
+  trough: { x: -33.6, z: 12.7, size: 0.75 },
+  shepherd: { x: -33.9, z: 16.8, size: 0.4 },
+}
+
+/** Водопад стекает с горы в озеро: место падения струи и сторона, куда она смотрит. */
+export const WATERFALL = { x: -44.3, z: -2.4, turn: 0.99 }
 
 export const PEAKS = [
   { ...place(-76, -72), radius: 20 * S, height: 13 },

@@ -3,7 +3,7 @@ import type { PlaceConfig } from '../config/worldConfig.ts'
 /** Крыши на карте того же цвета, что и у замка. У построек свои цвета. */
 const ROOFS: Record<string, string> = {
   azure: '#3569b0',
-  timber: '#3f8543',
+  winged: '#3a50b8',
   sand: '#d09a34',
   ivory: '#b5343a',
   experience: '#2f8a96',

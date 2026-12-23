@@ -1,19 +1,9 @@
-Пути к файлам задаются в src/config/assets.ts. Замки и постройки разделов собраны кодом: src/game/castles/, src/game/sites/.
+Пути к файлам задаются в src/config/assets.ts. Всё остальное на карте собрано кодом: замки, дома, природа, жители, овцы и лодка.
 
 horse.glb: конь героя. Quaternius, CC0.
 
 knight.glb: рыцарь. LowPoly Animated Knight, Quaternius, CC0.
 https://opengameart.org/content/lowpoly-animated-knight
-Из FBX собран командой: node scripts/build-models.mjs knight <папка fbx> public/models/knight.glb
-
-medieval-kit.glb: дома, мельницы, колодец, руины, деревья, камни, облака и мелочи.
-KayKit Medieval Hexagon Pack 1.0, Kay Lousberg, CC0.
-https://github.com/KayKit-Game-Assets/KayKit-Medieval-Hexagon-Pack-1.0
-Собран командой: node scripts/build-models.mjs kit <папка gltf> public/models/medieval-kit.glb
-
-characters/: жители у дорог.
-https://huggingface.co/datasets/EntVista/metrixel-rigged-characters
-Лицензия EVS Sample Assets 1.0: можно использовать в игре, нельзя класть в датасет для обучения 3D-моделей.
-Модели упрощены с 60 до 8 тысяч треугольников, текстуры сжаты в WebP.
+Из FBX собран командой: node scripts/build-models.mjs <папка fbx> public/models/knight.glb
 
 ../hdri/: мягкий свет неба. Kloofendal 48d Partly Cloudy (Pure Sky), Poly Haven, CC0.

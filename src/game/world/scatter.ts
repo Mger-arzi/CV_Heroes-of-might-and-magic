@@ -15,7 +15,7 @@ export interface InstanceItem {
 export interface FigureSpot {
   x: number
   z: number
-  kind: 'soldier' | 'officer' | 'king'
+  kind: 'guard' | 'farmer' | 'merchant'
 }
 
 function nearCastle(x: number, z: number, radius: number): boolean {
@@ -196,7 +196,7 @@ function build(): {
   }
 
   const outer = mulberry32(20261105)
-  const kinds = ['soldier', 'officer', 'king', 'soldier', 'officer', 'king'] as const
+  const kinds = ['guard', 'farmer', 'merchant', 'guard', 'farmer', 'merchant'] as const
 
   const canOuter = (x: number, z: number, slope: number) => {
     const span = Math.max(Math.abs(x), Math.abs(z))
@@ -297,7 +297,9 @@ function build(): {
 
   // Ель у западной дороги закрывала бы рыцаря на крупном плане вступления. Отсев в конце не меняет остальной лес.
   const openPines = pines.filter((tree) => Math.hypot(tree.x + 2.8, tree.z - 1.3) > 1.2)
-  return { pines: openPines, clumps, oaks, bushes, flowers, rocks, reeds, lilies, tufts, figures }
+  // Низины вдали от воды по высоте похожи на берег, но камыш там не растёт.
+  const shoreReeds = reeds.filter((reed) => waterDistance(reed.x, reed.z) < 0.9)
+  return { pines: openPines, clumps, oaks, bushes, flowers, rocks, reeds: shoreReeds, lilies, tufts, figures }
 }
 
 let cache: ReturnType<typeof build> | null = null

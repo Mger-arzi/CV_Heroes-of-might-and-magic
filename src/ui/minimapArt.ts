@@ -1,4 +1,4 @@
-import { HOUSES, LANDMARKS, PEAKS, PLACES } from '../config/worldConfig.ts'
+import { FIELDS, HOUSES, LANDMARKS, PASTURE, PEAKS, PLACES } from '../config/worldConfig.ts'
 import { mulberry32, once } from '../game/math.ts'
 import { POLY_EDGES } from '../game/navigation/RoadGraph.ts'
 import { roadLanterns } from '../game/world/lanterns.ts'
@@ -31,6 +31,7 @@ export function paintMap(land: HTMLCanvasElement, lights: HTMLCanvasElement, spi
   ctx.save()
   ctx.rotate(spin)
   ctx.drawImage(reliefImage(), -MAP_RADIUS, -MAP_RADIUS, MAP_RADIUS * 2, MAP_RADIUS * 2)
+  drawFields(ctx)
   drawBridge(ctx)
   ctx.restore()
 
@@ -98,6 +99,7 @@ const glyphs = once((): Glyph[] => {
     ruins: [1.6, ruins],
     well: [1.3, well],
   }
+  for (const [dx, dz] of [[-2.2, -1], [0.4, -2.3], [2.3, 0.2], [-0.4, 0.6], [1, 2.6], [-2, 2]]) list.push({ x: PASTURE.x + dx, z: PASTURE.z + dz, size: 0.62, draw: sheep })
   for (const item of LANDMARKS) list.push({ x: item.x, z: item.z, size: marks[item.kind][0], draw: marks[item.kind][1] })
   return list
 })
@@ -225,6 +227,26 @@ const ruins: Draw = (ctx, s) => {
 const well: Draw = (ctx, s) => {
   shape(ctx, [-0.6 * s, 0, -0.6 * s, -0.5 * s, 0.6 * s, -0.5 * s, 0.6 * s, 0], '#bdb4a0')
   shape(ctx, [-0.8 * s, -0.95 * s, 0, -1.5 * s, 0.8 * s, -0.95 * s], '#b8382f')
+}
+
+const sheep: Draw = (ctx, s) => {
+  shadow(ctx, s)
+  blot(ctx, 0.95 * s, -0.75 * s, 0.42 * s, INK)
+  for (const [x, y, radius] of [[-0.5, -0.62, 0.72], [0.35, -0.62, 0.72], [-0.05, -0.95, 0.62]]) blot(ctx, x * s, y * s, radius * s, '#fdf8ea')
+}
+
+/** Полосы пшеницы лежат на земле и поворачиваются вместе с ней. */
+function drawFields(ctx: Brush) {
+  for (const field of FIELDS) {
+    ctx.save()
+    ctx.translate(field.x, field.z)
+    ctx.rotate(-field.turn)
+    const [w, d] = [field.width, field.depth]
+    shape(ctx, [-w / 2, -d / 2, w / 2, -d / 2, w / 2, d / 2, -w / 2, d / 2], '#e0b64e', 0.2)
+    ctx.fillStyle = '#b98a34'
+    for (let y = -d / 2 + 0.5; y < d / 2 - 0.2; y += 0.95) ctx.fillRect(-w / 2 + 0.2, y, w - 0.4, 0.28)
+    ctx.restore()
+  }
 }
 
 /** Мост рисуется по земле и поворачивается вместе с ней. */

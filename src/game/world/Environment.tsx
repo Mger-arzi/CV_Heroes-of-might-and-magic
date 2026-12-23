@@ -2,134 +2,84 @@ import { useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { BoxGeometry, ConeGeometry, CylinderGeometry, ExtrudeGeometry, IcosahedronGeometry, Shape, type BufferGeometry, type Group } from 'three'
 import { HOUSES, LANDMARKS } from '../../config/worldConfig.ts'
-import { lanternMaterial } from '../materials.ts'
+import type { CastlePlan } from '../castles/masonry.ts'
+import { lanternMaterial, windowMaterial } from '../materials.ts'
 import { surfaceY } from './height.ts'
 import { Instances } from './Instances.tsx'
-import { useKit, type Kit } from './kit.ts'
 import { roadLanterns } from './lanterns.ts'
 import type { InstanceItem } from './scatter.ts'
 import { facetMaterial, joined, tinted } from './shapes.ts'
 import { Tavern } from './Tavern.tsx'
-
-const HOUSE = { home: 'building_home_A_red', manor: 'building_home_B_red' } as const
-const HOUSE_SIZE = 2.5
-const MILL_SIZE = 3.7
-const WATERMILL_SIZE = 2.7
+import { ruins, SAIL_HUB, villageHouses, WATER_WHEEL, watermill, waterWheel, well, windmill, windmillSails, yardShapes, type YardProp } from './villageShapes.ts'
 
 const ground = (x: number, z: number, rot = 0, scale = 1): InstanceItem => ({ x, y: surfaceY(x, z) - 0.05, z, rot, scale })
 const facing = (from: { x: number; z: number }, to: { x: number; z: number }) => Math.atan2(to.x - from.x, to.z - from.z)
 
 export function Environment() {
-  const kit = useKit()
   const lanterns = useMemo(() => roadLanterns(), [])
   const shapes = useMemo(() => ({ post: lanternPost(), light: lanternLight() }), [])
-  const homes = useMemo(
-    () =>
-      (['home', 'manor'] as const).map((kind) => ({
-        kind,
-        items: HOUSES.filter((house) => house.kind === kind).map((house) => ground(house.x, house.z, facing(house, house.face))),
-      })),
-    [],
-  )
+  const homes = useMemo(() => {
+    const plans = [...new Set(villageHouses().map((house) => house.plan))]
+    return plans.map((plan) => ({ plan, items: villageHouses().filter((house) => house.plan === plan).map((house) => house.item) }))
+  }, [])
   const props = useMemo(() => yardProps(), [])
 
   return (
     <group>
       <Instances items={lanterns} geometry={shapes.post} material={facetMaterial} castShadow />
       <Instances items={lanterns} geometry={shapes.light} material={lanternMaterial} />
-      {homes.map(({ kind, items }) => (
-        <Instances key={kind} items={items} geometry={kit.geometry(HOUSE[kind])} material={kit.material} size={HOUSE_SIZE} castShadow receiveShadow />
+      {homes.map(({ plan, items }) => (
+        <Planned key={plan.body.uuid} plan={plan} items={items} />
       ))}
       {props.map(({ name, items }) => (
-        <Instances key={name} items={items} geometry={kit.geometry(name)} material={kit.material} size={HOUSE_SIZE} castShadow receiveShadow />
+        <Instances key={name} items={items} geometry={yardShapes()[name]} material={facetMaterial} castShadow receiveShadow />
       ))}
       {HOUSES.filter((house) => house.kind === 'watermill').map((house) => (
-        <Turning
-          key={house.x}
-          kit={kit}
-          item={ground(house.x, house.z, facing(house, house.face))}
-          name="building_watermill_red"
-          part="building_watermill_wheel_red"
-          at={[0, 0.25, -0.05]}
-          size={WATERMILL_SIZE}
-          speed={-0.55}
-        />
+        <Turning key={house.x} item={ground(house.x, house.z, facing(house, house.face))} plan={watermill()} part={waterWheel()} at={WATER_WHEEL} speed={-0.55} />
       ))}
       {HOUSES.filter((house) => house.kind === 'tavern').map((house) => (
         <Tavern key={house.x} item={ground(house.x, house.z, facing(house, house.face))} />
       ))}
       {LANDMARKS.map((item) => {
         const spot = ground(item.x, item.z, facing(item, { x: 0, z: 8 }))
-        if (item.kind === 'mill') {
-          return (
-            <Turning
-              key={item.kind}
-              kit={kit}
-              item={spot}
-              name="building_windmill_red"
-              part="building_windmill_top_fan_red"
-              at={[0, 0.96, 0.33]}
-              size={MILL_SIZE}
-              speed={0.5}
-            />
-          )
-        }
-        if (item.kind === 'well') return <KitModel key={item.kind} kit={kit} item={spot} name="building_well_red" size={2.1} />
-        if (item.kind === 'ruins') return <KitModel key={item.kind} kit={kit} item={spot} name="building_destroyed" size={3.4} />
+        if (item.kind === 'mill') return <Turning key={item.kind} item={spot} plan={windmill()} part={windmillSails()} at={SAIL_HUB} speed={0.5} />
+        if (item.kind === 'well') return <Planned key={item.kind} items={[spot]} plan={well()} />
+        if (item.kind === 'ruins') return <Planned key={item.kind} items={[spot]} plan={ruins()} />
         return <Built key={item.kind} kind={item.kind} item={spot} />
       })}
     </group>
   )
 }
 
-function KitModel({ kit, item, name, size }: { kit: Kit; item: InstanceItem; name: string; size: number }) {
+/** Одинаковые постройки из кода: стены, а также стёкла и фонари, которые светятся ночью. */
+function Planned({ plan, items }: { plan: CastlePlan; items: InstanceItem[] }) {
   return (
-    <mesh
-      geometry={kit.geometry(name)}
-      material={kit.material}
-      position={[item.x, item.y, item.z]}
-      rotation={[0, item.rot, 0]}
-      scale={size}
-      castShadow
-      receiveShadow
-      raycast={() => null}
-    />
+    <>
+      <Instances items={items} geometry={plan.body} material={facetMaterial} castShadow receiveShadow />
+      {plan.glass && <Instances items={items} geometry={plan.glass} material={windowMaterial} />}
+      {plan.lamps && <Instances items={items} geometry={plan.lamps} material={lanternMaterial} />}
+    </>
   )
 }
 
-/** Мельница: корпус одним куском, крылья или колесо крутятся отдельно. */
-function Turning({
-  kit,
-  item,
-  name,
-  part,
-  at,
-  size,
-  speed,
-}: {
-  kit: Kit
-  item: InstanceItem
-  name: string
-  part: string
-  at: [number, number, number]
-  size: number
-  speed: number
-}) {
+/** Мельница: корпус стоит, крылья или колесо крутятся. */
+function Turning({ item, plan, part, at, speed }: { item: InstanceItem; plan: CastlePlan; part: BufferGeometry; at: [number, number, number]; speed: number }) {
   const wheel = useRef<Group>(null)
+  const items = useMemo(() => [{ x: 0, y: 0, z: 0, rot: 0, scale: 1 }], [])
   useFrame((_, delta) => {
     if (wheel.current) wheel.current.rotation.z += Math.min(delta, 0.05) * speed
   })
   return (
-    <group position={[item.x, item.y, item.z]} rotation={[0, item.rot, 0]} scale={size}>
-      <mesh geometry={kit.geometry(name, part)} material={kit.material} castShadow receiveShadow raycast={() => null} />
+    <group position={[item.x, item.y, item.z]} rotation={[0, item.rot, 0]}>
+      <Planned plan={plan} items={items} />
       <group ref={wheel} position={at}>
-        <mesh geometry={kit.geometry(part)} material={kit.material} castShadow raycast={() => null} />
+        <mesh geometry={part} material={facetMaterial} castShadow raycast={() => null} />
       </group>
     </group>
   )
 }
 
-/** Постройки, которых нет в наборе: лагерь, монумент и арка. */
+/** Лагерь, монумент и арка. */
 function Built({ kind, item }: { kind: 'camp' | 'statue' | 'arch'; item: InstanceItem }) {
   const geometry = useMemo(() => (kind === 'camp' ? campShape() : kind === 'statue' ? monumentShape() : archShape()), [kind])
   const fire = useRef<Group>(null)
@@ -153,9 +103,9 @@ function Built({ kind, item }: { kind: 'camp' | 'statue' | 'arch'; item: Instanc
 }
 
 /** Бочки, ящики и тачки у домов, лагеря и мельницы. */
-function yardProps(): { name: string; items: InstanceItem[] }[] {
-  const lists: Record<string, InstanceItem[]> = { barrel: [], crate_A_small: [], sack: [], wheelbarrow: [], weaponrack: [] }
-  const beside = (center: { x: number; z: number }, yaw: number, side: number, front: number, name: string, scale: number, rot = 0) => {
+function yardProps(): { name: YardProp; items: InstanceItem[] }[] {
+  const lists: Record<YardProp, InstanceItem[]> = { barrel: [], crate: [], sack: [], wheelbarrow: [], rack: [] }
+  const beside = (center: { x: number; z: number }, yaw: number, side: number, front: number, name: YardProp, scale: number, rot = 0) => {
     const x = center.x + Math.cos(yaw) * side + Math.sin(yaw) * front
     const z = center.z - Math.sin(yaw) * side + Math.cos(yaw) * front
     lists[name].push(ground(x, z, yaw + rot, scale))
@@ -164,26 +114,26 @@ function yardProps(): { name: string; items: InstanceItem[] }[] {
     // У таверны свой двор, у водяной мельницы вместо него берег.
     if (house.kind === 'watermill' || house.kind === 'tavern') return
     const yaw = facing(house, house.face)
-    beside(house, yaw, 1.35, 0.7, 'barrel', 1.25)
-    if (index % 2) beside(house, yaw, 1.5, 0.2, 'barrel', 1.1, 1)
-    if (index % 3 === 0) beside(house, yaw, -1.6, 0.9, 'wheelbarrow', 1.4, 0.7)
-    else beside(house, yaw, -1.4, 0.6, 'crate_A_small', 1.7, 0.4)
+    beside(house, yaw, 1.5, 0.9, 'barrel', 1)
+    if (index % 2) beside(house, yaw, 1.62, 0.42, 'barrel', 0.9, 1)
+    if (index % 3 === 0) beside(house, yaw, -1.7, 1.1, 'wheelbarrow', 1, 0.7)
+    else beside(house, yaw, -1.6, 0.9, 'crate', 1, 0.4)
   })
   for (const item of LANDMARKS) {
     const yaw = facing(item, { x: 0, z: 8 })
     if (item.kind === 'camp') {
-      beside(item, yaw, 2.2, 0.8, 'weaponrack', 2)
-      beside(item, yaw, 2.3, -0.2, 'crate_A_small', 2, 0.5)
-      beside(item, yaw, -2.2, 0.9, 'barrel', 1.3)
+      beside(item, yaw, 2.2, 0.8, 'rack', 1)
+      beside(item, yaw, 2.3, -0.2, 'crate', 1.15, 0.5)
+      beside(item, yaw, -2.2, 0.9, 'barrel', 1.05)
     }
     if (item.kind === 'mill') {
-      beside(item, yaw, -2.7, 0.8, 'sack', 2.4)
-      beside(item, yaw, -2.5, 1.3, 'sack', 2.2, 1)
-      beside(item, yaw, 2.6, 1.2, 'wheelbarrow', 1.5, -0.6)
+      beside(item, yaw, -2.7, 0.8, 'sack', 1)
+      beside(item, yaw, -2.5, 1.3, 'sack', 0.9, 1)
+      beside(item, yaw, 2.6, 1.2, 'wheelbarrow', 1.05, -0.6)
     }
-    if (item.kind === 'well') beside(item, yaw, 1.4, 0.5, 'barrel', 1.2)
+    if (item.kind === 'well') beside(item, yaw, 1.4, 0.5, 'barrel', 0.95)
   }
-  return Object.entries(lists).map(([name, items]) => ({ name, items }))
+  return (Object.keys(lists) as YardProp[]).map((name) => ({ name, items: lists[name] }))
 }
 
 function lanternPost(): BufferGeometry {
