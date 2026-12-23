@@ -4,7 +4,7 @@ import { PerspectiveCamera, Vector3 } from 'three'
 import { HALF } from '../../config/worldConfig.ts'
 import { canRide, useGameStore } from '../../store/gameStore.ts'
 import { clamp, lerp, prefersCalm, smoothstep } from '../math.ts'
-import { INTRO_SECONDS, finishIntro } from '../intro.ts'
+import { INTRO_SECONDS, START_CLOSER, finishIntro } from '../intro.ts'
 import { motion } from '../motion.ts'
 import { introShot, overviewZoom, shotZoom } from './introShot.ts'
 
@@ -13,8 +13,9 @@ const ZOOM_MAX = 1.35
 const DISTANCE = 98
 const DRAG_START = 6
 const LIMIT = HALF + 10
-/** Дальше этого масштаба играть неудобно: на узком экране после вступления камера чуть опускается. */
+/** Дальше этого масштаба играть неудобно: на узком экране игра начинается не с общего вида, а отсюда. */
 const PLAY_FAR = 1.12
+const PLAY_NARROW = 0.7
 /** Высота подписей на экране, px: вблизи и на общем виде. */
 const LABEL_NEAR = 9.5
 const LABEL_FAR = 12
@@ -224,10 +225,14 @@ export function GameCamera() {
       }
     } else if (filming) {
       filming = false
-      if (view.zoom > PLAY_FAR) motion.zoom = 0.8
+      // После общего вида камера плавно спускается ближе к рыцарю.
+      landing = (view.zoom > PLAY_FAR ? PLAY_NARROW : view.zoom) * START_CLOSER
+      motion.zoom = landing
     }
 
-    view.zoom += (motion.zoom - view.zoom) * ease(filming ? 0 : motion.zoom < view.zoom && view.zoom > PLAY_FAR ? 2 : 9)
+    // Гость сам сменил масштаб или камера уже на месте: спуск окончен.
+    if (motion.zoom !== landing || view.zoom - landing < 0.005) landing = 0
+    view.zoom += (motion.zoom - view.zoom) * (motion.snapCamera && prefersCalm() ? 1 : ease(filming ? 0 : landing ? 2 : 9))
     if (motion.follow || !playing) {
       const target = heroLook(view.zoom)
       const rate = motion.snapCamera || !playing ? 1 : ease(3.6)
@@ -305,6 +310,8 @@ function writeCorners(camera: unknown, element: HTMLElement) {
 let wasRiding = false
 /** Идёт вступление, и общий план для него уже рассчитан. */
 let filming = false
+/** Масштаб, к которому камера спускается после вступления. Ноль — спуска нет. */
+let landing = 0
 /** Расстояние от камеры до центра кадра при масштабе 1. */
 const SHOT_UNIT = DISTANCE * Math.hypot(1.02, 1.05)
 /** От 1 до 0: сколько осталось от плавного возврата после закрытия окна. */

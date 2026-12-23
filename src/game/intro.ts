@@ -10,6 +10,8 @@ import { smoothRoute } from './navigation/smoothRoute.ts'
 
 /** Длина вступления в секундах. Всё ниже размечено долями от 0 до 1 на этой шкале. */
 export const INTRO_SECONDS = 16
+/** Игра начинается ближе к рыцарю, чем последний кадр вступления: 0.75 — ближе на четверть. */
+export const START_CLOSER = 0.65
 /** Когда рыцарь останавливается, когда светает и когда звучит рог над открывшейся картой. */
 const HALT = 0.4
 const SUNRISE = 0.3
@@ -87,6 +89,7 @@ export function startIntro() {
   motion.greeted = null
   motion.snapCamera = true
   if (prefersCalm()) {
+    motion.zoom = 0.8 * START_CLOSER
     finishIntro()
     return
   }
