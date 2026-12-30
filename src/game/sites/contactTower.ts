@@ -21,7 +21,12 @@ export const contactTower = once((): CastlePlan => {
   mason.block([2.5, 3, 2.5], [0, 5.4, 0])
   mason.battlements(2.5, 8.4, 0, 2.5)
   for (const x of [-1, 1]) for (const z of [-1, 1]) {
-    mason.strut([x * 1.95, -0.6, z * 1.95], [x * 1.95, 5.2, z * 1.95], 0.5, '#d0c5af', '#8f8574')
+    // Угловые пилястры вперевязку, с базой и капителью.
+    for (let row = 0; row < 13; row += 1) {
+      const long = row % 2 === 0
+      mason.box([long ? 0.66 : 0.48, 0.385, long ? 0.48 : 0.66], [x * (long ? 1.83 : 1.92), 0.2 + row * 0.39, z * (long ? 1.92 : 1.83)], long ? '#d0c5af' : '#c0b59f', '#a79d8a')
+    }
+    mason.box([0.78, 0.7, 0.78], [x * 1.9, -0.3, z * 1.9], '#a89d8a', '#8f8574')
   }
   // Лестничная башня сбоку.
   mason.tower(-1.95, -1.3, { radius: 0.85, height: 7.3, roof: 2, windows: [[0, 6.4], [270, 2.2], [270, 4.2], [270, 6.4], [180, 5]] })
@@ -61,7 +66,7 @@ export const contactTower = once((): CastlePlan => {
 
   // Почтовый двор: домик, ящик для писем и тюки.
   mason.place(3.15, 0.2, 0, () => {
-    mason.house({ width: 1.8, depth: 2.4, height: 1.2, rise: 1.2, walls: ['#ecdcb6', '#e6d3a8', '#f0e2c0'], columns: 5 })
+    mason.house({ width: 1.8, depth: 2.4, height: 1.2, rise: 1.2, walls: ['#ecdcb6', '#e6d3a8', '#f0e2c0'] })
     mason.box([0.5, 0.9, 0.08], [-0.35, 0.45, 1.22], '#6b4425', '#472c16')
     mason.window(0.42, 0.7, 1.24, 0, 0.8)
     mason.window(0, 1.6, 1.24, 0, 0.7)

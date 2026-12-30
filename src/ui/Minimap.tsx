@@ -66,7 +66,7 @@ export function Minimap() {
       for (let i = 0; i < 8; i += 2) frame += `${i ? 'L' : 'M'}${corners[i].toFixed(1)} ${corners[i + 1].toFixed(1)}`
       viewRef.current?.setAttribute('d', `${DISC}${frame}z`)
       heroRef.current?.setAttribute('transform', `translate(${motion.x.toFixed(2)} ${motion.z.toFixed(2)}) rotate(${((motion.yaw * 180) / Math.PI).toFixed(1)})`)
-      const rest = motion.path.slice(motion.pathIndex)
+      const rest = motion.path.slice(motion.pathIndex + 1)
       routeRef.current?.setAttribute('points', rest.length ? [motion, ...rest].map((point) => `${point.x.toFixed(1)},${point.z.toFixed(1)}`).join(' ') : '')
       request = requestAnimationFrame(update)
     }

@@ -43,6 +43,8 @@ export function HeroController() {
       motion.speed = Math.max(0, motion.speed - 12 * step)
       motion.turn = 0
       motion.riding = false
+      motion.rear = 0
+      motion.look = 0
     }
 
     motion.anim = active || filming ? chooseAnim() : 'idle'
@@ -105,6 +107,7 @@ function finishRoute() {
   const goal = motion.dest
   motion.speed = 0
   motion.turn = 0
+  motion.look = 0
   cancelRoute()
   audio.play('arrive')
   const place = goal && PLACES.find((item) => Math.hypot(goal.x - item.approach.x, goal.z - item.approach.z) < 0.6)

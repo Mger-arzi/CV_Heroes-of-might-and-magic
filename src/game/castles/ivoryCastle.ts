@@ -79,7 +79,7 @@ function townHall(mason: Mason) {
 
 /** Горожанский дом: штукатурка, балки, окна и труба. */
 function cottage(mason: Mason, width: number, depth: number, height: number, walls: string[]) {
-  mason.house({ width, depth, height, rise: width * 0.72, walls, columns: 4 })
+  mason.house({ width, depth, height, rise: width * 0.72, walls })
   const face = depth / 2
   mason.box([0.42, 0.78, 0.08], [-width * 0.22, 0.39, face + 0.02], '#6b4425', '#472c16')
   mason.window(width * 0.24, 0.6, face + 0.04, 0, 0.75)

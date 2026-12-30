@@ -1,6 +1,8 @@
-import { InstancedBufferAttribute, MeshDepthMaterial, RGBADepthPacking, DynamicDrawUsage, Float32BufferAttribute, type BufferGeometry, type WebGLProgramParametersWithUniforms } from 'three'
-import { blend } from '../materials.ts'
-import { facetMaterial, joined, tinted } from '../world/shapes.ts'
+import { InstancedBufferAttribute, MeshDepthMaterial, RGBADepthPacking, DynamicDrawUsage, Float32BufferAttribute, BufferGeometry, type WebGLProgramParametersWithUniforms } from 'three'
+import { woven } from '../detail/woven.ts'
+import { joined, tinted } from '../world/shapes.ts'
+import type { SkinId } from '../world/skins.ts'
+import { surfaceMaterial } from '../world/surfaceMaterial.ts'
 
 /**
  * Сустав детали: высота и глубина точки вращения, размах, высота колена.
@@ -11,8 +13,8 @@ export type Joint = [number, number, number, number]
 export const FIXED: Joint = [0, 0, 0, 0]
 
 /** Раскрашивает деталь и привязывает её к суставу. */
-export function limbPart(geometry: BufferGeometry, top: string, bottom = top, joint = FIXED): BufferGeometry {
-  return pinned(tinted(geometry, top, bottom), joint)
+export function limbPart(geometry: BufferGeometry, top: string, bottom = top, joint = FIXED, skin?: SkinId, zoom = 1): BufferGeometry {
+  return pinned(tinted(geometry, top, bottom, skin, zoom), joint)
 }
 
 /** Привязывает к суставу уже раскрашенную деталь. */
@@ -25,8 +27,12 @@ export function pinned(part: BufferGeometry, joint: Joint): BufferGeometry {
 export const assembled = (parts: BufferGeometry[]) => joined(parts)
 
 /** Копия фигуры для толпы. У каждого в ней свои фаза шага, размах и наклон головы. */
-export function crowdGeometry(shape: BufferGeometry, count: number) {
-  const geometry = shape.clone()
+export function crowdGeometry(source: BufferGeometry, count: number) {
+  const shape = woven(source)
+  // Вершины общие для всех копий, свои у толпы только фазы шага.
+  const geometry = new BufferGeometry()
+  for (const [name, attribute] of Object.entries(shape.attributes)) geometry.setAttribute(name, attribute)
+  geometry.setIndex(shape.index)
   const gait = new InstancedBufferAttribute(new Float32Array(count * 3), 3).setUsage(DynamicDrawUsage)
   geometry.setAttribute('gait', gait)
   return { geometry, gait }
@@ -56,8 +62,7 @@ function bendLimbs(shader: WebGLProgramParametersWithUniforms) {
     )
 }
 
-export const folkMaterial = facetMaterial.clone()
-blend(folkMaterial)
+export const folkMaterial = surfaceMaterial()
 const lit = folkMaterial.onBeforeCompile
 folkMaterial.onBeforeCompile = (shader, renderer) => {
   lit(shader, renderer)

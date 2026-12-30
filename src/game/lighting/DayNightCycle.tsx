@@ -166,11 +166,13 @@ export function DayNightCycle() {
     angle.y = lerpNum(angle.y, preset.offset[1], blend)
     angle.z = lerpNum(angle.z, preset.offset[2], blend)
     aimShadows(light, angle.x, angle.y, angle.z)
-    // Тени можно считать через кадр: на глаз это незаметно, а видеокарте вдвое легче.
+    // Пока конь стоит, тени можно считать реже: на глаз это незаметно, а видеокарте легче.
+    // На скаку тень обновляется чаще, иначе она отстаёт от коня и дёргается.
     gl.shadowMap.autoUpdate = false
     frame.current += 1
     // После смены качества карты теней ещё нет. Без неё земля и замки не рисуются, поэтому ждать нельзя.
-    if (frame.current % SHADOWS[level].every === 0 || !light.shadow.map) gl.shadowMap.needsUpdate = true
+    const every = motion.riding || motion.speed > 0 ? SHADOWS[level].riding : SHADOWS[level].every
+    if (frame.current % every === 0 || !light.shadow.map) gl.shadowMap.needsUpdate = true
     sky.color.copy(bag.sky)
     sky.groundColor.copy(bag.ground)
     sky.intensity = strength.current.ambient
@@ -226,12 +228,12 @@ export function DayNightCycle() {
   )
 }
 
-/** Размер карты теней, мягкость края и через сколько кадров её обновлять. */
-const SHADOWS: Record<GraphicsLevel, { size: number; soft: number; every: number }> = {
-  ultra: { size: 4096, soft: 2.4, every: 1 },
-  high: { size: 2048, soft: 1.5, every: 2 },
-  medium: { size: 2048, soft: 1, every: 2 },
-  low: { size: 1024, soft: 1, every: 6 },
+/** Размер карты теней, мягкость края и через сколько кадров её обновлять: когда конь стоит и когда скачет. */
+const SHADOWS: Record<GraphicsLevel, { size: number; soft: number; every: number; riding: number }> = {
+  ultra: { size: 4096, soft: 2.4, every: 1, riding: 1 },
+  high: { size: 2048, soft: 1.5, every: 2, riding: 1 },
+  medium: { size: 2048, soft: 1, every: 2, riding: 1 },
+  low: { size: 1024, soft: 1, every: 6, riding: 2 },
 }
 const tone = new Vector3()
 const SHADOW_STEPS = [22, 34, 50, 70, 92]

@@ -6,6 +6,9 @@ import { mirrorUniforms } from '../lighting/sceneLight.ts'
 import { waterMaterial } from './groundMaterials.ts'
 import { WATER_LEVEL } from './height.ts'
 
+/** Отражение рисуется после движения фигур и камеры, но до основного кадра (у него порядок 1), иначе оно отставало бы на шаг. */
+const AFTER_MOVES = 0.5
+
 /** Настоящее отражение берегов, моста и неба: сцена ещё раз рисуется камерой из-под воды. */
 export function WaterMirror() {
   const level = useGameStore(graphicsLevel)
@@ -68,7 +71,7 @@ function Mirror() {
     gl.setRenderTarget(before)
     waterMaterial.visible = true
     mirrorUniforms.uMirrorOn.value = 1
-  })
+  }, AFTER_MOVES)
 
   return null
 }

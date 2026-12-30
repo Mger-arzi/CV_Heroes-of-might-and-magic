@@ -26,6 +26,8 @@ function build(): InstanceItem[] {
       if (CASTLES.some((castle) => Math.hypot(x - castle.position.x, z - castle.position.z) < (castle.size ?? 11) * 0.62)) continue
       if (SITES.some((site) => Math.hypot(x - site.position.x, z - site.position.z) < site.size * 0.6)) continue
       if (waterDistance(x, z) < 1.5 || distanceToRoad(x, z) < 1.3) continue
+      // Здесь конь срезает поворот к мосту. Света хватает от фонарей самого моста.
+      if (Math.hypot(x + 2.6, z - 13.7) < 0.5) continue
       items.push({ x, y: surfaceY(x, z) - 0.05, z, rot: Math.atan2(point.x - x, point.z - z), scale: 1 })
     }
   }

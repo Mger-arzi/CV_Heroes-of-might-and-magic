@@ -53,7 +53,7 @@ export const experienceTower = once((): CastlePlan => {
 
   // Дом летописца с книгами.
   mason.place(-2.75, -0.35, 0.35, () => {
-    mason.house({ width: 1.9, depth: 2.2, height: 1.25, rise: 1.35, walls: ['#ecdcb6', '#e6d3a8', '#f0e2c0'], columns: 5 })
+    mason.house({ width: 1.9, depth: 2.2, height: 1.25, rise: 1.35, walls: ['#ecdcb6', '#e6d3a8', '#f0e2c0'] })
     mason.box([0.5, 0.92, 0.08], [-0.35, 0.46, 1.12], '#6b4425', '#472c16')
     mason.window(0.45, 0.72, 1.14, 0, 0.8)
     mason.window(0, 1.72, 1.14, 0, 0.75)

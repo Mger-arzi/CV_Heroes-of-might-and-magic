@@ -1,10 +1,11 @@
-import { BoxGeometry, ConeGeometry, CylinderGeometry, IcosahedronGeometry, TorusGeometry, type BufferGeometry } from 'three'
+import { BoxGeometry, BufferGeometry, ConeGeometry, CylinderGeometry, Float32BufferAttribute, IcosahedronGeometry, TorusGeometry } from 'three'
 import { HOUSES } from '../../config/worldConfig.ts'
-import { GREY_STONE, Mason, PLANKS, type CastlePlan, type Palette } from '../castles/masonry.ts'
+import { GREY_STONE, Mason, PLANKS, type CastlePlan, type Palette, type Spot } from '../castles/masonry.ts'
+import { tube } from '../characters/figure.ts'
 import { mulberry32, once } from '../math.ts'
 import { surfaceY } from './height.ts'
 import type { InstanceItem } from './scatter.ts'
-import { lump } from './shapes.ts'
+import { Skin } from './skins.ts'
 
 const OAK = '#5b3d25'
 const OAK_DARK = '#3f2919'
@@ -47,7 +48,7 @@ const thatchedHome = once((): HousePlan => {
   const work = mason(THATCH, 11)
   const [width, depth, height, rise] = [2, 2.2, 1.2, 1.12]
   const front = depth / 2
-  work.house({ width, depth, height, rise, walls: WHITE, rows: 5, columns: 9 })
+  work.house({ width, depth, height, rise, walls: WHITE, rows: 5 })
   // Толстый соломенный конёк, перехваченный жердями.
   work.box([0.36, 0.16, depth + 0.36], [0, height + rise + 0.07, 0], '#b8934a', '#9a7838')
   for (let i = 0; i < 6; i += 1) for (const side of [-1, 1]) work.strut([0, height + rise + 0.2, -1 + i * 0.4], [side * 0.3, height + rise - 0.13, -0.9 + i * 0.4], 0.045)
@@ -69,7 +70,7 @@ const tiledHome = once((): HousePlan => {
   const work = mason(RED_TILES, 12)
   const [width, depth, height, rise] = [2.1, 2.2, 1.25, 1.05]
   const front = depth / 2
-  work.house({ width, depth, height, rise, walls: OCHRE, rows: 6, columns: 9 })
+  work.house({ width, depth, height, rise, walls: OCHRE, rows: 6 })
   for (const turn of [0, Math.PI]) {
     work.place(0, 0, turn, () => {
       work.place(0, front, 0, () => timber(work, width / 2, 0.33, height, turn ? [-0.35, 0.35] : [-0.08], !!turn))
@@ -98,7 +99,7 @@ const logHome = once((): HousePlan => {
   const work = mason(SLATE, 13)
   const [width, depth, height, rise] = [2.05, 2.15, 1.2, 1.15]
   const front = depth / 2
-  work.house({ width, depth, height, rise, walls: PLANKS, rows: 6, columns: 8, horns: true })
+  work.house({ width, depth, height, rise, walls: PLANKS, rows: 6, horns: true })
   // Торцы брёвен на углах.
   for (const x of [-1, 1]) for (const z of [-1, 1]) for (let row = 0; row < 4; row += 1) work.add(new CylinderGeometry(0.075, 0.075, 0.34, 6).rotateX(row % 2 ? Math.PI / 2 : 0).rotateZ(row % 2 ? 0 : Math.PI / 2).translate(x * (width / 2 + (row % 2 ? 0 : 0.08)), 0.4 + row * 0.23, z * (front + (row % 2 ? 0.08 : 0))), '#a87d4e', '#7a5530')
   work.door(0, 0.26, front, 0, { color: '#6a4426' })
@@ -122,7 +123,7 @@ const jettiedManor = once((): HousePlan => {
   work.block([2, low, 2.2], [0, 0, 0], 0, STONES, [0.33, 0.2])
   const [width, depth, height, rise] = [2.3, 2.55, 0.98, 1.2]
   const front = depth / 2
-  work.place(0, 0, 0, () => work.house({ width, depth, height, rise, walls: WHITE, rows: 7, columns: 10, plinth: false }), low)
+  work.place(0, 0, 0, () => work.house({ width, depth, height, rise, walls: WHITE, rows: 7, plinth: false }), low)
   for (const z of [-1, 1]) for (let i = 0; i < 6; i += 1) work.box([0.12, 0.12, 0.24], [-0.95 + i * 0.38, low - 0.06, z * (front - 0.08)], OAK, OAK_DARK)
   for (const turn of [0, Math.PI]) {
     work.place(0, 0, turn, () => {
@@ -154,8 +155,8 @@ const wingedManor = once((): HousePlan => {
   const height = 1.75
   const main = { width: 1.7, depth: 2.8, height, rise: 0.95 }
   const wing = { width: 1.25, depth: 1.5, height, rise: 0.8 }
-  work.place(0, -0.35, Math.PI / 2, () => work.house({ ...main, walls: ROSE, rows: 5, columns: 11 }))
-  work.place(-0.62, 0.62, 0, () => work.house({ ...wing, walls: ROSE, rows: 5, columns: 6 }))
+  work.place(0, -0.35, Math.PI / 2, () => work.house({ ...main, walls: ROSE, rows: 5 }))
+  work.place(-0.62, 0.62, 0, () => work.house({ ...wing, walls: ROSE, rows: 5 }))
   // Каменный низ и пояс между этажами.
   work.block([2.86, 0.86, 1.76], [0, 0, -0.35], 0, STONES, [0.33, 0.2])
   work.block([1.31, 0.86, 1.56], [-0.62, 0, 0.62], 0, STONES, [0.33, 0.2])
@@ -212,7 +213,7 @@ export const watermill = once((): CastlePlan => {
   work.place(0, 2.1, 0, () => {
     work.box([2.5, 1.8, 2.4], [0, -0.72, 0], '#8f8676', '#6d6557')
     work.block([2.3, low, 2.2], [0, 0, 0], 0, STONES, [0.36, 0.22])
-    work.place(0, 0, 0, () => work.house({ width: 2.45, depth: 2.35, height: 0.95, rise: 1.2, walls: PLANKS, rows: 7, columns: 9, plinth: false }), low)
+    work.place(0, 0, 0, () => work.house({ width: 2.45, depth: 2.35, height: 0.95, rise: 1.2, walls: PLANKS, rows: 7, plinth: false }), low)
     for (const turn of [0, Math.PI]) {
       work.place(0, 0, turn, () => {
         work.place(0, 1.175, 0, () => timber(work, 1.22, 0.05, 0.95, [-0.42, 0.42]), low)
@@ -349,6 +350,16 @@ export const well = once((): CastlePlan => {
   return work.finish()
 })
 
+/** Лист плюща: пять лопастей, середина приподнята. Кончик смотрит вниз. */
+function ivyLeaf(size: number): BufferGeometry {
+  const edge = [[0, 0.12], [-0.52, 0.1], [-0.3, -0.22], [-0.42, -0.5], [0, -1], [0.42, -0.5], [0.3, -0.22], [0.52, 0.1], [0, 0.12]].map(([x, y]) => [x * size, y * size, 0])
+  const middle = [0, -0.3 * size, 0.16 * size]
+  const leaf = new BufferGeometry()
+  leaf.setAttribute('position', new Float32BufferAttribute(edge.slice(1).flatMap((point, i) => [...middle, ...edge[i], ...point]), 3))
+  leaf.computeVertexNormals()
+  return leaf
+}
+
 /** Руины часовни: обломанные стены со стрельчатым окном, колонны, плиты пола и плющ. */
 export const ruins = once((): CastlePlan => {
   const work = mason(SLATE, 21)
@@ -400,14 +411,28 @@ export const ruins = once((): CastlePlan => {
     const out = 1.5 + rand() * 0.95
     work.add(new BoxGeometry(size * 1.4, size, size).rotateX(rand()).rotateY(rand() * 6).translate(Math.cos(angle) * out, 0.05 + rand() * 0.06, Math.sin(angle) * out), MOSSY[i % 4], '#6d6557')
   }
-  // Плющ ползёт по высокому углу.
+  // Плющ ползёт по высокому углу: стебли ветвятся, листья свисают черепицей.
   for (let i = 0; i < 13; i += 1) {
-    const y = 0.25 + rand() * 2.3
-    const spread = 0.95 * (1 - y / 3.2)
-    const along = rand() * spread
     const onBack = i % 2 === 0
-    const leaf = lump(0, 0, 0, 0.15 + rand() * 0.12, 1.15, 300 + i)
-    work.add(onBack ? leaf.scale(1, 1, 0.5).translate(-half.x + 0.2 + along, y, -half.z + 0.2) : leaf.scale(0.5, 1, 1).translate(-half.x - 0.2, y, -half.z + 0.1 + along), '#6f9440', '#3f6630')
+    let [along, y, lean] = [0.05 + rand() * 0.75, -0.05, (rand() - 0.5) * 0.4]
+    const reach = 1.1 + rand() * 1.6
+    const spot = (a: number, h: number, out: number): Spot => (onBack ? [-half.x + 0.18 + a, h, -half.z + 0.19 + out] : [-half.x - 0.19 - out, h, -half.z + 0.1 + a])
+    const stem: Spot[] = [spot(along, y, 0)]
+    while (y < reach) {
+      y += 0.13
+      lean = lean * 0.7 + (rand() - 0.5) * 0.34
+      along = Math.min(1.5 * (1 - y / 3.4), Math.max(0, along + lean * 0.13))
+      stem.push(spot(along, y, 0.008))
+      for (let k = 0; k < 3; k += 1) {
+        const size = 0.075 + rand() * 0.055
+        const leaf = ivyLeaf(size).rotateX(-0.35 - rand() * 0.3).rotateZ((rand() - 0.5) * 1.5)
+        if (!onBack) leaf.rotateY(-Math.PI / 2)
+        const tone = rand()
+        const [lx, ly, lz] = spot(along + (rand() - 0.5) * 0.22, y + (rand() - 0.5) * 0.1, 0.03 + rand() * 0.03)
+        work.add(leaf.translate(lx, ly, lz), tone > 0.6 ? '#7fa24a' : tone > 0.25 ? '#5f8a3c' : '#4a7434', '#35582a', Skin.plain)
+      }
+    }
+    work.add(tube(stem, stem.map((_, k) => 0.014 * (1 - k / stem.length) + 0.004), 5, stem.length), '#6b4f35', '#4a3524', Skin.bark)
   }
   return work.finish()
 })

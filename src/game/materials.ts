@@ -1,4 +1,5 @@
-import { MeshStandardMaterial, type Material, type Texture } from 'three'
+import { Color, MeshStandardMaterial, type Material, type Texture } from 'three'
+import { groundedSky } from './lighting/groundedSky.ts'
 import { LIGHT_GLSL, lightUniforms } from './lighting/sceneLight.ts'
 
 const cache = new Map<string, MeshStandardMaterial>()
@@ -87,8 +88,23 @@ export function polish(material: MeshStandardMaterial, shine = 1) {
   polished.push({ material, shine })
 }
 
-/** Подаёт полированным материалам карту неба. Ночью отражения почти гаснут. */
-export function syncShine(sky: Texture | null, night: number) {
+/** Цвет отражений: днём белый, на рассвете и закате теплее, ночью холоднее. */
+export const shineTint = { value: new Color(1, 1, 1) }
+const noon = new Color('#c5dff0')
+let source: Texture | null = null
+let mirrored: Texture | null = null
+
+/** Подаёт полированным материалам небо с землёй. Ночью отражения почти гаснут. */
+export function syncShine(raw: Texture | null, night: number) {
+  if (raw !== source) {
+    mirrored?.dispose()
+    source = raw
+    mirrored = raw && groundedSky(raw)
+  }
+  const sky = mirrored
+  const now = lightUniforms.uHorizon.value
+  const level = (now.r + now.g + now.b) / (noon.r + noon.g + noon.b) || 1
+  shineTint.value.setRGB(now.r / noon.r / level, now.g / noon.g / level, now.b / noon.b / level)
   for (const item of polished) {
     if (item.material.envMap !== sky) {
       item.material.envMap = sky
@@ -102,3 +118,6 @@ export function syncGlow(night: number) {
   windowMaterial.emissiveIntensity = Math.max(0, night - 0.12) * 3.4
   lanternMaterial.emissiveIntensity = 0.2 + night * 4.2
 }
+
+/** Полированное золото куполов и статуй. */
+export const goldMaterial = mat('#e2b04a', 0.26, 0.9)

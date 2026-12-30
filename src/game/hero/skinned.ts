@@ -69,9 +69,40 @@ export interface ClothOptions {
    */
   shape: string
   band: number
-  /** GLSL: от 0 до 1, где по полю ткани идёт узор цвета каймы. */
+  /** GLSL: по `p` и `n` вернуть от 0 до 1 — где по полю ткани идёт узор цвета каймы. */
   pattern?: string
+  /** GLSL: высота стёжки в метрах. */
+  quilt?: string
+  /** Кайма и узор вышиты золотом: блестят и чуть приподняты. */
+  gilded?: boolean
+  /** Какая часть тела нужна. Остальные треугольники не рисуются вовсе. */
+  keep?: (x: number, y: number, z: number) => boolean
+  /** Мелкий рельеф материала. */
+  finish?: (material: MeshStandardMaterial) => void
 }
+
+/** Оставляет только нужные треугольники, вершины общие. */
+export function crop(geometry: BufferGeometry, keep: (x: number, y: number, z: number) => boolean) {
+  const { position } = geometry.attributes
+  const inside = Array.from({ length: position.count }, (_, i) => keep(position.getX(i), position.getY(i), position.getZ(i)))
+  const index = geometry.index ? Array.from(geometry.index.array) : Array.from({ length: position.count }, (_, i) => i)
+  const kept: number[] = []
+  for (let f = 0; f < index.length; f += 3) if (inside[index[f]] || inside[index[f + 1]] || inside[index[f + 2]]) kept.push(index[f], index[f + 1], index[f + 2])
+  geometry.setIndex(kept)
+}
+
+/** То же, что `leaned` в craft.ts: своё имя, потому что оба приёма встречаются в одном материале. */
+const CLOTH_GLSL = `
+vec3 clothLean(vec3 n, vec2 rise) {
+  vec3 px = dFdx(-vViewPosition);
+  vec3 py = dFdy(-vViewPosition);
+  vec3 r1 = cross(py, n);
+  float area = dot(px, r1);
+  if (abs(area) < 1e-12) return n;
+  vec3 bent = n - (rise.x * r1 + rise.y * cross(n, px)) / area;
+  float size = length(bent);
+  return size > 1e-4 && size < 1e4 ? bent / size : n;
+}`
 
 /**
  * Ткань или пластина точно по форме фигуры: та же сетка, чуть раздутая по нормалям,
@@ -102,20 +133,30 @@ export function clothOver(body: SkinnedMesh, options: ClothOptions): SkinnedMesh
         varying vec3 vBindNormal;
         uniform vec3 uTrim;
         float clothEdge(vec3 p, vec3 n) { ${options.shape} }
-        float clothPattern(vec3 p) { ${options.pattern ?? 'return 0.0;'} }`,
+        float clothPattern(vec3 p, vec3 n) { ${options.pattern ?? 'return 0.0;'} }
+        float clothQuilt(vec3 p) { ${options.quilt ?? 'return 0.0;'} }`,
       )
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
         float edge = clothEdge(vBind, normalize(vBindNormal));
         if (edge < 0.0) discard;
-        float trim = max(1.0 - step(${float(options.band)}, edge), clothPattern(vBind));
-        diffuseColor.rgb = mix(diffuseColor.rgb, uTrim, clamp(trim, 0.0, 1.0));`,
+        float trim = clamp(max(1.0 - step(${float(options.band)}, edge), clothPattern(vBind, normalize(vBindNormal))), 0.0, 1.0);
+        float quilt = clothQuilt(vBind);
+        diffuseColor.rgb = mix(diffuseColor.rgb, uTrim, trim);`,
       )
+      .replace('#include <normal_pars_fragment>', `#include <normal_pars_fragment>\n${CLOTH_GLSL}`)
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nfloat risen = quilt + trim * 0.004;\nnormal = clothLean(normal, vec2(dFdx(risen), dFdy(risen)));')
+    if (!options.gilded) return
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.3, trim);')
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, 0.9, trim);')
   }
-  material.customProgramCacheKey = () => `cloth-${options.shape}-${options.lift}-${options.band}-${options.pattern ?? ''}`
+  material.customProgramCacheKey = () => `cloth-${options.shape}-${options.lift}-${options.band}-${options.pattern ?? ''}-${options.quilt ?? ''}-${options.gilded}`
+  options.finish?.(material)
   const geometry = strip(body.geometry)
   geometry.deleteAttribute('color')
+  if (options.keep) crop(geometry, options.keep)
   const cloth = new SkinnedMesh(geometry, material)
   cloth.position.copy(body.position)
   cloth.quaternion.copy(body.quaternion)

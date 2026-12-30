@@ -55,6 +55,15 @@ npm run preview
 - Солнце, небо, лучи и цветокоррекция для каждого времени суток: `PRESETS` в `src/game/lighting/DayNightCycle.tsx`. Общие для шейдеров значения лежат в `sceneLight.ts`.
 - Состав обработки кадра: `src/game/lighting/PostEffects.tsx`.
 
+## Движение всадника
+
+- Ход один на весь путь, и на прямой, и в повороте: `CRUISE_SPEED` в `src/game/hero/steering.ts`. Там же разгон (`LAUNCH`), торможение (`BRAKING`) и поворот с клавиатуры (`KEY_TURN`).
+- Маршрут превращается в плавную линию без углов: `src/game/navigation/smoothRoute.ts`. Поэтому перед поворотом не нужно тормозить.
+- Если ехать надо назад, конь останавливается, поднимается и разворачивается вокруг задних копыт. Вперёд и вбок уходит дугой, не сбавляя хода.
+- Длина шага, крен, рывок с места и посадка всадника: `src/game/hero/HeroModel.tsx`. Шаг подобран под скорость, чтобы копыта не скользили.
+- Люди на дороге отступают перед конём: `makeWay` в `src/game/characters/Characters.tsx`.
+- После правки дорог или скорости: `node scripts/validate-world.ts`. Скрипт проезжает все пути и сообщает, если конь где-то замедлился или съехал с дороги.
+
 ## Мини-карта
 
 - Полупрозрачная: сквозь неё видна игра. Под курсором проявляется целиком. Прозрачность — `opacity` под `.map-disc` в `src/styles/ui.css`.
@@ -78,19 +87,24 @@ npm run preview
 - Пути к моделям и звукам: `src/config/assets.ts`.
 - Все четыре замка собраны кодом: набор деталей (стены, башни, купола, крылья, дома) в `src/game/castles/masonry.ts`, сами замки рядом в `azureCastle.ts`, `wingedCastle.ts`, `sandCastle.ts`, `ivoryCastle.ts`, список с цветами и знамёнами в `builtCastles.ts`.
 - «Опыт», «Навыки» и «Контакты» собраны из тех же деталей: `src/game/sites/experienceTower.ts`, `skillsTemple.ts`, `contactTower.ts`, список в `builtSites.ts`.
-- Горы и камни собраны кодом: `src/game/world/rockShapes.ts`. Деревья: `src/game/world/treeShapes.ts`. Где они стоят — `src/game/world/scatter.ts`.
+- Горы собраны кодом: размытые дождями склоны считает `src/game/world/erosion.ts`, форму по ним строит `peaks.ts`. Камни — `rockShapes.ts`, порода, трава на склонах и снег — `stoneMaterial.ts`.
+- Деревья: `src/game/world/treeShapes.ts`, крона из веток с листьями — `foliage.ts`, рисунок листьев — `leafAtlas.ts`. Где они стоят — `scatter.ts`.
+- Поверхности (кладка, черепица, доски, солома, кора, ткань) рисуются кодом, без файлов картинок: `src/game/world/skinSketches.ts`. Список — `Skin` в `skins.ts`.
+- Цвет травы один на всю карту: `src/game/world/meadow.ts`.
 - Дома, мельницы, колодец, руины, бочки и тачки собраны кодом: `src/game/world/villageShapes.ts`. Место домов — `HOUSES`, мельницы, колодца и руин — `LANDMARKS` в `src/config/worldConfig.ts`.
 - Жители собраны кодом: `src/game/characters/people.ts`. Кто где стоит и по каким дорогам ходит — `Characters.tsx` рядом.
 - Поля, луг с овцами и водопад: `FIELDS`, `PASTURE` и `WATERFALL` в `src/config/worldConfig.ts`. Фигуры — `src/game/world/farmShapes.ts`, `Waterfall.tsx`, лодка — `Boat.tsx`.
-- Облака, камыш, кувшинки и флажок маршрута: `src/game/world/shapes.ts`.
+- Облака: `src/game/world/cloudVolume.ts`. Камыш, кувшинки и флажок маршрута: `shapes.ts` рядом.
 - Таверна собрана кодом, без файла модели: `src/game/world/tavernShape.ts`. Место — запись `tavern` в `HOUSES`, `src/config/worldConfig.ts`.
 
 ## Как устроено
 
 - `src/game/navigation/` — граф дорог, поиск маршрута и его сглаживание.
-- `src/game/hero/` — движение (`steering.ts`), сборка всадника (`mountedKnight.ts`), доспехи (`knightGear.ts`), сбруя и попона (`horseGear.ts`), вышивка на тканях (`heraldicCloth.ts`) и пыль из-под копыт.
+- `src/game/hero/` — движение (`steering.ts`), сборка всадника (`mountedKnight.ts`), доспехи (`knightGear.ts`, `armour.ts`), сбруя и попона (`horseGear.ts`), вышивка на тканях (`heraldicCloth.ts`) и пыль из-под копыт.
 - `src/game/world/` — земля, вода, мост, лес, горы, постройки, дым и облака. Берега, мостовую и свет фонарей рисует шейдер по заранее посчитанной карте (`groundField.ts`).
+- `src/game/detail/` — подробность по расстоянию. Вблизи деревья, жители и рыцарь полные, вдали облегчённые; то, что не попало в кадр, не рисуется. Допустимая разница на экране для каждого уровня графики — в `eye.ts`.
 - `src/game/castles/` — замки, окна, знамёна.
+- Горы и рисунки поверхностей считаются при запуске в фоновых потоках: `peaks.worker.ts` и `skins.worker.ts`.
 - `src/game/motion.ts` — положение героя и камеры. Они меняются каждый кадр, поэтому лежат вне React. В Zustand хранится только состояние интерфейса.
 
 ## Модели

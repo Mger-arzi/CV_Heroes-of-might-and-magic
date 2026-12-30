@@ -40,8 +40,8 @@ export const wingedCastle = once((): CastlePlan => {
 
 /** Зал крестом: неф к порталу и два боковых крыла под синей черепицей. */
 function hall(mason: Mason) {
-  mason.place(0, HEART + 0.1, 0, () => mason.house({ width: 2.7, depth: 4.2, height: 2.9, rise: 1.9, walls: PALE, rows: 8, columns: 11, stone: true }))
-  mason.place(0, HEART, Math.PI / 2, () => mason.house({ width: 2.3, depth: 7, height: 2.3, rise: 1.5, walls: PALE, rows: 7, columns: 16, stone: true }))
+  mason.place(0, HEART + 0.1, 0, () => mason.house({ width: 2.7, depth: 4.2, height: 2.9, rise: 1.9, walls: PALE, rows: 8, stone: true }))
+  mason.place(0, HEART, Math.PI / 2, () => mason.house({ width: 2.3, depth: 7, height: 2.3, rise: 1.5, walls: PALE, rows: 7, stone: true }))
   for (const x of [-1, 1]) {
     // Аркада окон вдоль крыльев и круглая роза на торцах.
     for (const step of [2.05, 2.75, 3.2]) {
@@ -201,7 +201,7 @@ function village(mason: Mason) {
       const angle = (side * degrees * Math.PI) / 180
       const [width, depth, height, rise] = [1.75 * size, 2 * size, 1.15 * size, 1.25 * size]
       mason.place(Math.sin(angle) * out, Math.cos(angle) * out - 0.9, angle + Math.PI, () => {
-        mason.house({ width, depth, height, rise, walls: PALE, rows: 6, columns: 7, stone: true })
+        mason.house({ width, depth, height, rise, walls: PALE, rows: 6, stone: true })
         const front = depth / 2
         mason.door(0, 0.18, front, 0, { steps: 2, color: '#2a4a94', lamp: i % 2 ? 0 : 0.36 })
         mason.window(0, height + rise * 0.36, front + 0.03, 0, 0.72)

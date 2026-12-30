@@ -1,7 +1,9 @@
-import { BoxGeometry, Color, ConeGeometry, CylinderGeometry, ExtrudeGeometry, Float32BufferAttribute, IcosahedronGeometry, LatheGeometry, Quaternion, RingGeometry, Shape, TorusGeometry, Vector2, Vector3, type BufferGeometry } from 'three'
+import { BoxGeometry, Color, ConeGeometry, CylinderGeometry, ExtrudeGeometry, Float32BufferAttribute, IcosahedronGeometry, LatheGeometry, Quaternion, RingGeometry, Shape, SplineCurve, TorusGeometry, Vector2, Vector3, type BufferGeometry } from 'three'
 import { mulberry32 } from '../math.ts'
 import type { InstanceItem } from '../world/scatter.ts'
+import { clad, skinOf } from '../world/clad.ts'
 import { joined, tinted } from '../world/shapes.ts'
+import { Skin, type SkinId } from '../world/skins.ts'
 
 /** Насколько стены уходят под землю: участки замков лежат на склонах. */
 const DEEP = 2
@@ -22,6 +24,8 @@ export interface Palette {
   /** Цоколь у земли. */
   plinth: [string, string]
 }
+
+export type Spot = [number, number, number]
 
 export const GREY_STONE: Pick<Palette, 'trim' | 'mid' | 'plinth'> = { trim: ['#d0c5af', '#a79d8a'], mid: ['#b5ab98', '#8f8574'], plinth: ['#8f8676', '#6d6557'] }
 
@@ -44,7 +48,6 @@ export interface CastlePlan {
   pennants: Pennant[]
 }
 
-type Spot = [number, number, number]
 type Flat = [number, number]
 
 export interface TowerOptions {
@@ -65,6 +68,90 @@ export interface WallOptions {
   thick?: number
   /** Сторона, где враг: зубцы стоят по ней. */
   outward: Flat
+}
+
+/** Краски стен называют и материал: доски, побелка, солома. Остальное сложено из камня. */
+function skinOfWall(colors: string[]): SkinId {
+  const skin = skinOf(colors[0])
+  if (colors === PLANKS) return Skin.planks
+  return skin === Skin.plaster || skin === Skin.thatch ? (colors.length > 3 && skin === Skin.plaster ? Skin.masonry : skin) : Skin.masonry
+}
+
+/** Стена, крыша или мостовая: рисунок камней даёт фактура, краска плавно гуляет по поверхности. Внизу темнее. */
+export function painted(source: BufferGeometry, colors: string[], shade = 0, skin = skinOfWall(colors), zoom = 1): BufferGeometry {
+  const geometry = clad(source, skin, zoom)
+  const position = geometry.getAttribute('position')
+  const values: number[] = []
+  const color = averaged(colors)
+  for (let i = 0; i < position.count; i += 1) {
+    const [x, y, z] = [position.getX(i), position.getY(i), position.getZ(i)]
+    const drift = 1 + Math.sin(x * 1.9 + z * 0.7) * Math.cos(z * 1.7 - y * 1.1 + x * 0.4) * 0.07
+    const depth = (shade ? 1 - shade * Math.max(0, 1 - Math.max(0, y) / 2.6) : 1) * drift
+    values.push(color.r * depth, color.g * depth, color.b * depth)
+  }
+  geometry.setAttribute('color', new Float32BufferAttribute(values, 3))
+  return geometry
+}
+
+/** Ряд кровли вдоль конька: черепица лежит ровными рядами, солома толстым слоем. Скат уходит вниз в сторону `turn`. */
+export function roofCourse(span: number, step: number, slant: number, turn: number, at: Spot, colors: string[]): BufferGeometry {
+  const skin = skinOfWall(colors) === Skin.thatch ? Skin.thatch : Skin.tiles
+  const thick = skin === Skin.thatch ? 0.15 : 0.07
+  const slab = new BoxGeometry(span, thick, step * (skin === Skin.thatch ? 1.25 : 1.08), Math.ceil(span / 1.2), 1, 1)
+  // На каждую плиту приходится целое число рядов черепицы.
+  const zoom = skin === Skin.tiles ? (0.2 * Math.max(1, Math.round(step / 0.17))) / step : 1
+  return painted(slab.rotateX(slant).rotateY(turn).translate(...at), colors, 0, skin, zoom)
+}
+
+/** Клинья арки: каждый камень сужается к середине, замковый выше других. `squash` делает арку пологой. */
+export function voussoirs(opening: number, thick: number, depth: number, count: number, squash = 1): BufferGeometry[] {
+  return Array.from({ length: count }, (_, i) => {
+    const key = i === (count - 1) / 2
+    const out = thick * (key ? 1.4 : i % 2 ? 1 : 0.84)
+    const point = (angle: number, more: number) => new Vector2(Math.cos(angle) * (opening + more), Math.sin(angle) * (opening * squash + more))
+    const [from, to] = [((i + 0.04) / count) * Math.PI, ((i + 0.96) / count) * Math.PI]
+    const deep = depth + (key ? 0.06 : 0)
+    return new ExtrudeGeometry(new Shape([point(from, 0), point(from, out), point(to, out), point(to, 0)]), { depth: deep - 0.03, bevelThickness: 0.015, bevelSize: 0.015, bevelOffset: -0.015, bevelSegments: 1 }).translate(0, 0, 0.015 - deep / 2)
+  })
+}
+
+const blended = new Color()
+function averaged(colors: string[]): Color {
+  const sum = new Color(0, 0, 0)
+  for (const hex of colors) sum.add(blended.set(hex).multiplyScalar(1 / colors.length))
+  return sum
+}
+
+/** Восьмигранник остаётся гранёным, круглое — гладким. */
+function faceted(source: CylinderGeometry, sides: number): BufferGeometry {
+  if (sides > 8) return source
+  source.computeVertexNormals()
+  const flat = source.toNonIndexed()
+  flat.computeVertexNormals()
+  return Object.assign(source, { attributes: flat.attributes, index: null })
+}
+
+/** Рёбра сверху вниз, как у купола из медных листов. */
+function ribbed(geometry: BufferGeometry, count: number, depth: number): BufferGeometry {
+  const position = geometry.getAttribute('position')
+  for (let i = 0; i < position.count; i += 1) {
+    const [x, z] = [position.getX(i), position.getZ(i)]
+    const swell = 1 - depth + Math.abs(Math.cos((Math.atan2(z, x) * count) / 2)) * depth
+    position.setXYZ(i, x * swell, position.getY(i), z * swell)
+  }
+  geometry.computeVertexNormals()
+  return geometry
+}
+
+/** Неровная стриженая листва. */
+export function shaggy(geometry: BufferGeometry, power: number): BufferGeometry {
+  const position = geometry.getAttribute('position')
+  for (let i = 0; i < position.count; i += 1) {
+    const [x, y, z] = [position.getX(i), position.getY(i), position.getZ(i)]
+    const push = 1 + (Math.sin(x * 23 + y * 11) * Math.cos(z * 19 - y * 17) + Math.sin(x * 41 + z * 37 + y * 29) * 0.5) * power
+    position.setXYZ(i, x * push, y * push, z * push)
+  }
+  return geometry
 }
 
 /** Набор каменщика. Детали складываются в общий список и в конце склеиваются. */
@@ -113,8 +200,14 @@ export class Mason {
     this.add(part.translate(a.x, a.y, a.z), top, bottom)
   }
 
-  add(part: BufferGeometry, top: string, bottom = top) {
-    this.parts.push(tinted(part, top, bottom))
+  /** Деталь с краской. Фактура подбирается по краске, но её можно назвать самому. */
+  add(part: BufferGeometry, top: string, bottom = top, skin?: SkinId, zoom = 1) {
+    this.parts.push(tinted(part, top, bottom, skin, zoom))
+  }
+
+  /** Готовая, уже покрашенная деталь. */
+  push(part: BufferGeometry) {
+    this.parts.push(part)
   }
 
   box(size: Spot, at: Spot, top: string, bottom = top, turn = 0) {
@@ -125,27 +218,16 @@ export class Mason {
     return list[Math.floor(this.rand() * list.length)]
   }
 
-  /** Красит каждый прямоугольник сетки в свой оттенок: получаются отдельные камни или ряды черепицы. Внизу темнее. */
-  private mottled(source: BufferGeometry, colors: string[], shade = 0) {
-    const geometry = source.index ? source.toNonIndexed() : source
-    geometry.deleteAttribute('uv')
-    const position = geometry.getAttribute('position')
-    const values: number[] = []
-    const color = new Color()
-    for (let i = 0; i < position.count; i += 1) {
-      if (i % 6 === 0) color.set(this.pick(colors))
-      const depth = shade ? 1 - shade * Math.max(0, 1 - Math.max(0, position.getY(i)) / 2.6) : 1
-      values.push(color.r * depth, color.g * depth, color.b * depth)
-    }
-    geometry.setAttribute('color', new Float32BufferAttribute(values, 3))
-    this.parts.push(geometry)
+  private mottled(source: BufferGeometry, colors: string[], shade = 0, skin = skinOfWall(colors), zoom = 1) {
+    this.parts.push(painted(source, colors, shade, skin, zoom))
   }
 
   /** Блок с кладкой. `at` — середина основания. С другими красками это доски или штукатурка. */
   block(size: Spot, at: Spot, turn = 0, colors = this.palette.stones, cell: Flat = [0.74, 0.42]) {
     const [w, h, d] = size
-    const cells = (value: number, step: number) => Math.max(1, Math.round(value / step))
-    this.mottled(new BoxGeometry(w, h, d, cells(w, cell[0]), cells(h, cell[1]), d < 1 ? 1 : cells(d, cell[0])).rotateY(turn).translate(at[0], at[1] + h / 2, at[2]), colors, 0.24)
+    const cells = (value: number) => Math.max(1, Math.round(value / 1.4))
+    const skin = skinOfWall(colors)
+    this.mottled(new BoxGeometry(w, h, d, cells(w), cells(h), cells(d)).rotateY(turn).translate(at[0], at[1] + h / 2, at[2]), colors, 0.24, skin, skin === Skin.masonry ? 0.42 / cell[1] : 1)
   }
 
   /** Мощёный двор вровень с порогом. Закрывает склон и воду внутри стен. */
@@ -153,8 +235,10 @@ export class Mason {
     const w = to[0] - from[0]
     const d = to[1] - from[1]
     this.mottled(
-      new BoxGeometry(w, DEEP, d, Math.round(w / 0.6), 1, Math.round(d / 0.6)).translate((from[0] + to[0]) / 2, 0.05 - DEEP / 2, (from[1] + to[1]) / 2),
+      new BoxGeometry(w, DEEP, d, Math.ceil(w / 1.6), 1, Math.ceil(d / 1.6)).translate((from[0] + to[0]) / 2, 0.05 - DEEP / 2, (from[1] + to[1]) / 2),
       colors,
+      0,
+      Skin.masonry,
     )
   }
 
@@ -179,6 +263,8 @@ export class Mason {
     for (let i = 0; i < count; i += 1) {
       const along = -length / 2 + ((i + 0.5) * length) / count
       put([0.38, 0.4, 0.24], along, height + 0.46, thick / 2, ...this.palette.trim)
+      const [mx, mz] = side(along, thick / 2)
+      this.coping(mx, height + 0.66, mz, 0.45, 0.31, turn)
       // Бойница под каждым вторым зубцом.
       if (i % 2) put([0.09, 0.5, 0.05], along, height * 0.62, thick / 2 + 0.005, '#2b2622')
     }
@@ -191,12 +277,20 @@ export class Mason {
     }
   }
 
-  /** Гранёная башня. С шатром или с открытой площадкой. */
+  /** Каменная шапка зубца: четырёхскатная, со свесом. */
+  private coping(x: number, y: number, z: number, wide: number, deep: number, turn: number) {
+    this.add(new CylinderGeometry(0.2, Math.SQRT1_2, 0.1, 4, 1, true).rotateY(Math.PI / 4).scale(wide, 1, deep).rotateY(turn).translate(x, y + 0.05, z), this.palette.trim[0], this.palette.trim[1], Skin.dressed)
+    this.box([wide * 0.3, 0.02, deep * 0.3], [x, y + 0.092, z], this.palette.trim[0], this.palette.trim[0], turn)
+  }
+
+  /** Башня. С шатром или с открытой площадкой. Круглая, если сторон больше восьми. */
   tower(x: number, z: number, { radius, height, roof = 0, windows = [], pennant = true, sides = 12, from }: TowerOptions) {
     const base = from ?? 0
-    const ring = (top: number, bottom: number, tall: number, y: number, open = false) => new CylinderGeometry(top, bottom, tall, sides, 1, open).translate(x, y + tall / 2, z)
+    const round = sides > 8
+    const smooth = round ? 28 : sides
+    const ring = (top: number, bottom: number, tall: number, y: number, open = false) => faceted(new CylinderGeometry(top, bottom, tall, smooth, 1, open), smooth).translate(x, y + tall / 2, z)
     const tall = height - base
-    this.mottled(new CylinderGeometry(radius, radius * (from === undefined ? 1.06 : 1), tall, sides, Math.round(tall / 0.42), true).translate(x, base + tall / 2, z), this.palette.stones, from === undefined ? 0.24 : 0)
+    this.mottled(faceted(new CylinderGeometry(radius, radius * (from === undefined ? 1.06 : 1), tall, smooth, Math.max(1, Math.round(tall / 1.2)), true), smooth).translate(x, base + tall / 2, z), this.palette.stones, from === undefined ? 0.24 : 0)
     if (from === undefined) {
       this.add(ring(radius * 1.12, radius * 1.24, DEEP + 0.5, -DEEP), ...this.palette.plinth)
       this.add(ring(radius * 1.1, radius * 1.12, 0.1, 0.48), ...this.palette.trim)
@@ -217,12 +311,14 @@ export class Mason {
       const count = Math.max(6, Math.round((radius * 7.2) / 0.68))
       for (let i = 0; i < count; i += 1) {
         const angle = (i / count) * Math.PI * 2
-        this.add(new BoxGeometry(0.36, 0.46, 0.22).rotateY(angle).translate(x + Math.sin(angle) * radius * 1.09, height + 0.22, z + Math.cos(angle) * radius * 1.09), ...this.palette.trim)
+        const [mx, mz] = [x + Math.sin(angle) * radius * 1.09, z + Math.cos(angle) * radius * 1.09]
+        this.add(new BoxGeometry(0.36, 0.46, 0.22).rotateY(angle).translate(mx, height + 0.22, mz), ...this.palette.trim)
+        this.coping(mx, height + 0.45, mz, 0.43, 0.29, angle)
       }
     }
     if (pennant) this.mast(x, roof ? height + roof - 0.1 : height, z, roof ? 0.95 : 1.7)
 
-    const apothem = Math.cos(Math.PI / sides)
+    const apothem = round ? 0.985 : Math.cos(Math.PI / sides)
     for (const [degrees, y] of windows) {
       // Окно садится на середину ближайшей грани.
       const face = Math.round((degrees / 360) * sides - 0.5) + 0.5
@@ -233,7 +329,10 @@ export class Mason {
 
   /** Черепичный шатёр: кольца внахлёст, низ слегка отогнут. `depth` вытягивает его для прямоугольных крыш. */
   spire(x: number, y: number, z: number, radius: number, height: number, sides: number, top = 0, depth = 1, colors = this.palette.roofs) {
-    const rows = Math.max(4, Math.round(height / 0.34))
+    // В каждом кольце ровно два ряда черепицы, поэтому ряды сходятся.
+    const rows = Math.max(2, Math.round(height / 0.4))
+    const smooth = sides > 8 ? 28 : sides
+    const skin = colors === this.palette.roofs ? Skin.tiles : Skin.masonry
     const turn = sides === 4 ? Math.PI / 4 : 0
     const widthAt = (t: number) => top + (radius - top) * (1 - t) ** 1.12
     for (let row = 0; row < rows; row += 1) {
@@ -241,11 +340,14 @@ export class Mason {
       const high = widthAt((row + 1) / rows)
       const tall = height / rows
       this.mottled(
-        new CylinderGeometry(high + 0.015, low + 0.05, tall * 1.1, sides, 1, true).rotateY(turn).scale(1, 1, depth).translate(x, y + (row + 0.5) * tall, z),
+        faceted(new CylinderGeometry(high + 0.012, low + 0.04, tall * 1.04, smooth, 1, true), smooth).rotateY(turn).scale(1, 1, depth).translate(x, y + (row + 0.52) * tall, z),
         colors,
+        0,
+        skin,
+        0.4 / tall,
       )
     }
-    this.add(new CylinderGeometry(radius * 0.98, radius * 0.9, 0.1, sides).rotateY(turn).scale(1, 1, depth).translate(x, y - 0.02, z), '#4c3524')
+    this.add(new CylinderGeometry(radius * 0.98, radius * 0.9, 0.1, smooth).rotateY(turn).scale(1, 1, depth).translate(x, y - 0.02, z), '#4c3524')
     if (top) this.add(new CylinderGeometry(top + 0.08, top + 0.08, 0.1, sides).rotateY(turn).scale(1, 1, depth).translate(x, y + height, z), GOLD, '#a87c25')
   }
 
@@ -261,16 +363,22 @@ export class Mason {
   }
 
   lamp(x: number, y: number, z: number) {
-    this.lampParts.push(new BoxGeometry(0.15, 0.22, 0.15).translate(x, y, z))
-    this.add(new ConeGeometry(0.16, 0.14, 4).rotateY(Math.PI / 4).translate(x, y + 0.18, z), IRON)
-    this.box([0.19, 0.04, 0.19], [x, y - 0.13, z], IRON)
+    this.cage(x, y, z, 0.15, 0.22)
     this.box([0.05, 0.05, 0.3], [x, y + 0.27, z - 0.12], IRON)
   }
 
+  /** Кованая клетка фонаря: крышка, дно, четыре прута и стекло внутри. */
+  cage(x: number, y: number, z: number, wide: number, tall: number) {
+    this.lampParts.push(new BoxGeometry(wide * 0.86, tall, wide * 0.86).translate(x, y, z))
+    this.add(new CylinderGeometry(wide * 0.22, wide * 0.92, wide * 0.72, 4, 1).rotateY(Math.PI / 4).translate(x, y + tall / 2 + wide * 0.34, z), IRON)
+    this.add(new IcosahedronGeometry(wide * 0.2, 1).translate(x, y + tall / 2 + wide * 0.8, z), IRON)
+    this.box([wide * 1.26, wide * 0.2, wide * 1.26], [x, y - tall / 2 - wide * 0.08, z], IRON)
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) this.box([wide * 0.13, tall, wide * 0.13], [x + sx * wide * 0.47, y, z + sz * wide * 0.47], IRON)
+  }
+
   /** Маленький подвесной фонарь: точка — середина стекла. */
-  lampAt(x: number, y: number, z: number) {
-    this.lampParts.push(new BoxGeometry(0.1, 0.15, 0.1).translate(x, y, z))
-    this.add(new ConeGeometry(0.105, 0.09, 4).rotateY(Math.PI / 4).translate(x, y + 0.12, z), IRON)
+  lampAt(x: number, y: number, z: number, size = 1) {
+    this.cage(x, y, z, 0.1 * size, 0.15 * size)
     this.box([0.02, 0.14, 0.02], [x, y + 0.22, z], IRON)
   }
 
@@ -293,15 +401,10 @@ export class Mason {
     shape.lineTo(opening, arch - opening)
     shape.absarc(0, arch - opening, opening, 0, Math.PI, false)
     shape.lineTo(-opening, -DEEP)
-    this.add(new ExtrudeGeometry(shape, { depth, bevelEnabled: false, curveSegments: 10 }).translate(0, 0, z - depth), ...this.palette.mid)
+    this.add(new ExtrudeGeometry(shape, { depth, bevelEnabled: false, curveSegments: 14 }).translate(0, 0, z - depth), ...this.palette.mid, Skin.masonry)
     const front = z + 0.02
     // Клинья арки.
-    for (let i = 0; i <= 10; i += 1) {
-      const angle = (i / 10) * Math.PI
-      const long = i === 5 ? 0.46 : 0.32
-      const reach = opening + long / 2 - 0.02
-      this.add(new BoxGeometry(0.24, long, 0.16).rotateZ(angle - Math.PI / 2).translate(Math.cos(angle) * reach, arch - opening + Math.sin(angle) * reach, front), this.palette[i % 2 ? 'trim' : 'mid'][0], this.palette.trim[1])
-    }
+    voussoirs(opening - 0.02, 0.34, 0.18, 11).forEach((stone, i) => this.add(stone.translate(0, arch - opening, front), this.palette[i % 2 ? 'trim' : 'mid'][0], this.palette.trim[1], Skin.dressed))
     for (const side of [-1, 1]) {
       for (let row = 0; row < Math.floor((arch - opening) / 0.3); row += 1) this.box([row % 2 ? 0.24 : 0.36, 0.28, 0.14], [side * (opening + (row % 2 ? 0.1 : 0.16)), 0.15 + row * 0.3, front], this.palette[row % 2 ? 'trim' : 'mid'][0])
       // Створки открыты внутрь двора.
@@ -345,6 +448,7 @@ export class Mason {
       for (let i = 0; i < count; i += 1) {
         const [x, at, turn] = place(-length / 2 + ((i + 0.5) * length) / count)
         this.box([0.36, 0.44, 0.22], [x, y + 0.28, at], ...this.palette.trim, turn)
+        this.coping(x, y + 0.5, at, 0.43, 0.29, turn)
       }
     }
     for (const side of [-1, 1]) {
@@ -370,10 +474,7 @@ export class Mason {
     for (const side of [-1, 1]) {
       for (let row = 0; row < rows; row += 1) {
         const t = (row + 0.5) / rows
-        for (let i = 0; i < 6; i += 1) {
-          const part = new BoxGeometry(step * 1.2, 0.08, (depth + 0.3) / 6 - 0.01).rotateZ(-side * (slant + 0.07)).translate(x + side * run * t, height + 0.07 + rise * (1 - t) - 0.2 * t + 0.04, z - depth / 2 - 0.15 + ((i + 0.5) * (depth + 0.3)) / 6)
-          this.add(part, this.pick(colors))
-        }
+        this.parts.push(roofCourse(depth + 0.3, step, slant + 0.05, (side * Math.PI) / 2, [x + side * run * t, height + 0.11 + rise * (1 - t) - 0.2 * t, z], colors))
       }
     }
     this.box([0.16, 0.1, depth + 0.34], [x, height + rise + 0.09, z], thatch ? '#a88440' : this.palette.roofs[0])
@@ -384,16 +485,16 @@ export class Mason {
   }
 
   /** Дом с крутой черепичной крышей. Конёк вдоль z, лицом вперёд. */
-  house({ width, depth, height, rise, walls, rows = 5, columns = 6, horns = false, stone = false, plinth = true }: { width: number; depth: number; height: number; rise: number; walls: string[]; rows?: number; columns?: number; horns?: boolean; stone?: boolean; plinth?: boolean }) {
+  house({ width, depth, height, rise, walls, rows = 5, horns = false, stone = false, plinth = true }: { width: number; depth: number; height: number; rise: number; walls: string[]; rows?: number; horns?: boolean; stone?: boolean; plinth?: boolean }) {
     // У каменного дома кладка вместо досок и светлые рёбра вместо балок.
     const [beam, shade] = stone ? this.palette.trim : [OAK, OAK_DARK]
     if (plinth) this.box([width + 0.14, 1.4, depth + 0.14], [0, -0.42, 0], ...this.palette.plinth)
-    this.block([width, height, depth], [0, 0, 0], 0, walls, stone ? undefined : [9, 0.26])
+    this.block([width, height, depth], [0, 0, 0], 0, walls)
     const gable = new Shape()
     gable.moveTo(-width / 2, 0)
     gable.lineTo(0, rise)
     gable.lineTo(width / 2, 0)
-    this.add(new ExtrudeGeometry(gable, { depth, bevelEnabled: false }).translate(0, height, -depth / 2), walls[0], walls[1])
+    this.add(new ExtrudeGeometry(gable, { depth, bevelEnabled: false }).translate(0, height, -depth / 2), walls[0], walls[1], skinOfWall(walls))
     const over = 0.22
     const drop = (rise * over) / (width / 2)
     const run = width / 2 + over
@@ -403,12 +504,7 @@ export class Mason {
     for (const side of [-1, 1]) {
       for (let row = 0; row < rows; row += 1) {
         const t = (row + 0.5) / rows
-        for (let i = 0; i < columns; i += 1) {
-          const tile = new BoxGeometry(step * 1.18, 0.08, span / columns - 0.01)
-            .rotateZ(-side * (slant - 0.05))
-            .translate(side * run * t, height + rise - (rise + drop) * t + 0.07, -span / 2 + ((i + 0.5) * span) / columns)
-          this.add(tile, this.pick(this.palette.roofs))
-        }
+        this.parts.push(roofCourse(span, step, slant - 0.05, (side * Math.PI) / 2, [side * run * t, height + rise - (rise + drop) * t + 0.07, 0], this.palette.roofs))
       }
       for (const end of [-1, 1]) this.strut([side * run, height - drop, end * (span / 2)], [0, height + rise + 0.05, end * (span / 2)], 0.12, beam, shade)
       if (horns) for (const end of [-1, 1]) this.strut([0, height + rise - 0.05, end * (span / 2)], [side * 0.34, height + rise + 0.62, end * (span / 2 + 0.12)], 0.1, '#c79a62', OAK)
@@ -431,7 +527,7 @@ export class Mason {
 
   /** Круглая мощёная площадь. */
   plaza(x: number, z: number, radius: number, y = 0.06, colors = ['#a59d8d', '#b2aa99', '#99917f', '#bdb5a4']) {
-    this.mottled(new RingGeometry(0.02, radius, Math.round(radius * 9), Math.round(radius * 2.2)).rotateX(-Math.PI / 2).translate(x, y, z), colors)
+    this.mottled(new RingGeometry(0.02, radius, Math.round(radius * 9), Math.ceil(radius / 1.4)).rotateX(-Math.PI / 2).translate(x, y, z), colors, 0, Skin.masonry)
     this.add(new CylinderGeometry(radius, radius, DEEP, Math.round(radius * 9), 1, true).translate(x, y - DEEP / 2, z), ...this.palette.plinth)
   }
 
@@ -451,7 +547,8 @@ export class Mason {
 
   /** Круглая стена, сужающаяся кверху. С красками камня видна кладка. */
   drum(x: number, y: number, z: number, { low, high, tall, sides = 10, colors = this.palette.stones }: { low: number; high: number; tall: number; sides?: number; colors?: string[] }) {
-    this.mottled(new CylinderGeometry(high, low, tall, sides, Math.max(1, Math.round(tall / 0.24)), true).translate(x, y + tall / 2, z), colors)
+    const smooth = sides > 8 ? Math.max(20, sides) : sides
+    this.mottled(faceted(new CylinderGeometry(high, low, tall, smooth, Math.max(1, Math.round(tall / 1.2)), true), smooth).translate(x, y + tall / 2, z), colors, 0, skinOfWall(colors), low < 0.8 ? 1.6 : 1)
   }
 
   /** Окно с деревянной рамой и переплётом. По желанию со ставнями и ящиком цветов. */
@@ -501,19 +598,20 @@ export class Mason {
   /** Купол с перехватом у основания. Полированный, с шаром на шпиле. */
   dome(x: number, y: number, z: number, radius: number, tall = 1.18) {
     const profile: Flat[] = [[0.9, 0], [1, 0.16], [1.03, 0.34], [0.97, 0.55], [0.8, 0.77], [0.54, 0.96], [0.26, 1.1], [0.08, 1.2], [0, 1.3]]
-    const shape = new LatheGeometry(profile.map(([r, h]) => new Vector2(r * radius, h * radius * tall)), 16)
+    // Купол слегка гофрирован, как настоящий, из медных листов.
+    const shape = ribbed(new LatheGeometry(new SplineCurve(profile.map(([r, h]) => new Vector2(r * radius, h * radius * tall))).getPoints(18), 48), 12, 0.035)
     const push = (part: BufferGeometry) => this.goldParts.push((part.index ? part.toNonIndexed() : part).translate(x, y, z))
     push(shape)
-    push(new CylinderGeometry(0.03, 0.05, 0.6, 5).translate(0, radius * tall * 1.3 + 0.2, 0))
+    push(new CylinderGeometry(0.03, 0.05, 0.6, 8).translate(0, radius * tall * 1.3 + 0.2, 0))
     push(new IcosahedronGeometry(0.1, 1).translate(0, radius * tall * 1.3 + 0.24, 0))
-    this.add(new CylinderGeometry(radius * 1.05, radius * 1.02, 0.14, 16).translate(x, y, z), ...this.palette.trim)
+    this.add(new CylinderGeometry(radius * 1.05, radius * 1.02, 0.14, 28).translate(x, y, z), ...this.palette.trim)
   }
 
   /** Квадратная башня со скошенными стенами и ступенчатыми зубцами. */
   bastion(x: number, z: number, { half, height, dome = 0, band, pennant = false }: { half: number; height: number; dome?: number; band: string; pennant?: boolean }) {
     this.place(x, z, 0, () => {
       const root = Math.SQRT2
-      this.mottled(new CylinderGeometry(half * root, half * 1.22 * root, height, 4, Math.round(height / 0.42), true).rotateY(Math.PI / 4).translate(0, height / 2, 0), this.palette.stones, 0.24)
+      this.mottled(new CylinderGeometry(half * root, half * 1.22 * root, height, 4, Math.round(height / 1.2), true).rotateY(Math.PI / 4).translate(0, height / 2, 0), this.palette.stones, 0.24)
       this.add(new CylinderGeometry(half * 1.26 * root, half * 1.4 * root, DEEP + 0.35, 4).rotateY(Math.PI / 4).translate(0, (0.35 - DEEP) / 2, 0), ...this.palette.plinth)
       this.box([half * 2 + 0.1, 0.3, half * 2 + 0.1], [0, height - 0.42, 0], band)
       for (const y of [height - 0.62, height - 0.22]) this.box([half * 2 + 0.18, 0.09, half * 2 + 0.18], [0, y, 0], ...this.palette.trim)
@@ -527,7 +625,7 @@ export class Mason {
         this.placeWindow(side, height * 0.58, half * 1.08 + 0.02)
       }
       if (dome) {
-        this.mottled(new CylinderGeometry(dome * 1.02, dome * 1.08, 0.62, 12, 1, true).translate(0, height + 0.36, 0), this.palette.stones)
+        this.mottled(new CylinderGeometry(dome * 1.02, dome * 1.08, 0.62, 24, 1, true).translate(0, height + 0.36, 0), this.palette.stones)
         this.dome(0, height + 0.68, 0, dome)
       }
       if (pennant) this.mast(0, height, 0, 1.7)
@@ -591,7 +689,7 @@ export class Mason {
 
   /** Круглый фонтан с двумя чашами. */
   fountain(x: number, z: number, radius: number) {
-    const disc = (r: number, low: number, tall: number, y: number, top: string, bottom = top) => this.add(new CylinderGeometry(r, low, tall, 12).translate(x, y, z), top, bottom)
+    const disc = (r: number, low: number, tall: number, y: number, top: string, bottom = top) => this.add(new CylinderGeometry(r, low, tall, 24).translate(x, y, z), top, bottom)
     disc(radius, radius * 1.06, 0.3, 0.15, ...this.palette.trim)
     disc(radius * 0.84, radius * 0.84, 0.03, 0.31, '#5bb4cc')
     disc(0.09, 0.14, 0.62, 0.55, ...this.palette.trim)
@@ -600,9 +698,10 @@ export class Mason {
     this.add(new ConeGeometry(0.06, 0.4, 5).translate(x, 1.08, z), '#d5f1f7')
   }
 
+  /** Стриженое деревце в саду. */
   tree(x: number, z: number, scale = 1) {
-    this.add(new CylinderGeometry(0.06 * scale, 0.09 * scale, 0.6 * scale, 5).translate(x, 0.3 * scale, z), OAK)
-    this.add(new IcosahedronGeometry(0.42 * scale, 1).translate(x, 0.88 * scale, z), '#7da04a', '#3b6a2f')
+    this.add(new CylinderGeometry(0.06 * scale, 0.09 * scale, 0.6 * scale, 8).translate(x, 0.3 * scale, z), OAK, OAK_DARK, Skin.bark)
+    this.add(shaggy(new IcosahedronGeometry(0.42 * scale, 5), 0.05).translate(x, 0.88 * scale, z), '#86aa50', '#3f6f32', Skin.leaf)
   }
 
   crate(x: number, z: number, size = 0.4, turn = 0.3) {
@@ -613,7 +712,7 @@ export class Mason {
   /** Колокол на балке, золотой. */
   bell(x: number, y: number, z: number, size: number) {
     const profile: Flat[] = [[0.62, 0], [0.56, 0.1], [0.42, 0.3], [0.34, 0.6], [0.28, 0.82], [0.12, 0.95], [0, 0.97]]
-    const shape = new LatheGeometry(profile.map(([r, h]) => new Vector2(r * size, h * size)), 14).toNonIndexed()
+    const shape = new LatheGeometry(new SplineCurve(profile.map(([r, h]) => new Vector2(r * size, h * size))).getPoints(16), 28).toNonIndexed()
     this.goldParts.push(shape.translate(x, y, z))
     this.goldParts.push(new IcosahedronGeometry(size * 0.13, 1).translate(x, y - size * 0.02, z))
   }
@@ -630,13 +729,13 @@ export class Mason {
   }
 
   barrel(x: number, z: number, scale = 1) {
-    this.add(new CylinderGeometry(0.17 * scale, 0.21 * scale, 0.24 * scale, 8).translate(x, 0.36 * scale, z), '#a8743f', '#8a5b2f')
-    this.add(new CylinderGeometry(0.21 * scale, 0.17 * scale, 0.24 * scale, 8).translate(x, 0.12 * scale, z), '#8a5b2f', '#6d4522')
-    this.add(new CylinderGeometry(0.217 * scale, 0.217 * scale, 0.04, 8).translate(x, 0.24 * scale, z), IRON)
+    this.add(new CylinderGeometry(0.17 * scale, 0.21 * scale, 0.24 * scale, 14).translate(x, 0.36 * scale, z), '#a8743f', '#8a5b2f', Skin.planks, 1.6)
+    this.add(new CylinderGeometry(0.21 * scale, 0.17 * scale, 0.24 * scale, 14).translate(x, 0.12 * scale, z), '#8a5b2f', '#6d4522', Skin.planks, 1.6)
+    for (const [y, r] of [[0.08, 0.196], [0.24, 0.216], [0.4, 0.196]]) this.add(new CylinderGeometry(r * scale, r * scale, 0.035 * scale, 14, 1, true).translate(x, y * scale, z), IRON)
   }
 
   hay(x: number, z: number, scale = 1) {
-    this.add(new CylinderGeometry(0.3 * scale, 0.3 * scale, 0.5 * scale, 9).rotateZ(Math.PI / 2).translate(x, 0.29 * scale, z), '#d8b45c', '#ab8538')
+    this.add(new CylinderGeometry(0.3 * scale, 0.3 * scale, 0.5 * scale, 16).rotateZ(Math.PI / 2).translate(x, 0.29 * scale, z), '#d8b45c', '#ab8538')
   }
 
   /** Длинный стяг на стене, лицом вперёд. */

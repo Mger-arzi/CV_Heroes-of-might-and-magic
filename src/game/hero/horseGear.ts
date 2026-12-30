@@ -1,7 +1,14 @@
-import { BufferAttribute, BufferGeometry, ConeGeometry, CylinderGeometry, DoubleSide, Group, Mesh, MeshStandardMaterial, SphereGeometry, TorusGeometry, Vector3, type Object3D, type SkinnedMesh } from 'three'
-import { HERALDRY, housingFabric } from './heraldicCloth.ts'
-import { fuse, matte, metal } from './knightGear.ts'
-import { clothOver, flagFigure, paint } from './skinned.ts'
+import { BufferAttribute, BufferGeometry, DoubleSide, Group, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial, SkinnedMesh, TorusGeometry, Vector3, type Object3D } from 'three'
+import { polish } from '../materials.ts'
+import { mulberry32 } from '../math.ts'
+import { visual } from '../motion.ts'
+import { GEM, GOLD, IVORY, rivet, rosette } from './armour.ts'
+import { craft, downy, dress, fuse, metal, relief, weld } from './craft.ts'
+import { HERALDRY, TABS, hemAt, housingFabric } from './heraldicCloth.ts'
+import { CREST_FEATHERS, tassel } from './knightGear.ts'
+import { clothOver, flagFigure } from './skinned.ts'
+import { build, feather, lock } from './strands.ts'
+import { hem, profile, sheet, type Patch, type Vec } from './surface.ts'
 
 /** Все размеры головы в шейдере — в тысячных долях исходной модели: s идёт от затылка к носу, v вверх поперёк. */
 const HEAD = `
@@ -15,8 +22,11 @@ export function addBridle(body: SkinnedMesh) {
     lift: 0.00046,
     color: '#33190e',
     trim: HERALDRY.gold,
-    roughness: 0.6,
+    roughness: 0.55,
     band: 0,
+    gilded: true,
+    keep: (_, y, z) => y < -0.0245 && z > 0.032,
+    finish: (material) => polish(craft(material, { map: relief.hide(), size: 0.12, depth: 0.6, rough: 0.3, stain: 0.5 }), 0.7),
     shape: `${HEAD}
       if (q.y < 25.6 || q.z < 33.0) return -1.0;
       float nose = 0.34 - abs(s - 3.3);
@@ -33,8 +43,8 @@ export function addBridle(body: SkinnedMesh) {
 
 const vertex = new Vector3()
 
-/** Точка на коже коня, ближайшая к месту в позе привязки (в тысячных долях). Возвращает мировые координаты. */
-export function skinPoint(body: SkinnedMesh, x: number, y: number, z: number): Vector3 {
+/** Вершина кожи коня, ближайшая к месту в позе привязки (в тысячных долях). */
+export function skinSpot(body: SkinnedMesh, x: number, y: number, z: number): number {
   const position = body.geometry.attributes.position
   let best = 0
   let near = Infinity
@@ -45,60 +55,188 @@ export function skinPoint(body: SkinnedMesh, x: number, y: number, z: number): V
       best = i
     }
   }
-  vertex.fromBufferAttribute(position, best)
-  body.applyBoneTransform(best, vertex)
-  return vertex.applyMatrix4(body.matrixWorld).clone()
+  return best
 }
 
-/** Султан между ушами: перья в золотой чаше. */
-export function createCrest(): Mesh {
-  const parts: BufferGeometry[] = [
-    paint(new ConeGeometry(0.05, 0.1, 8).rotateX(Math.PI).translate(0, 0.03, 0), HERALDRY.gold),
-    paint(new TorusGeometry(0.05, 0.014, 5, 10).rotateX(Math.PI / 2).translate(0, 0.08, 0), HERALDRY.gold),
-  ]
-  for (let i = 0; i < 7; i += 1) {
-    const angle = (i / 7) * Math.PI * 2
-    const out = i === 0 ? 0 : 0.05
-    const feather = paint(new SphereGeometry(1, 6, 5), i % 2 ? HERALDRY.ivory : HERALDRY.cloth)
-    feather.scale(0.04, i === 0 ? 0.17 : 0.125, 0.04)
-    feather.rotateX(Math.cos(angle) * (i === 0 ? 0 : 0.5) - 0.12)
-    feather.rotateZ(-Math.sin(angle) * (i === 0 ? 0 : 0.5))
-    feather.translate(Math.sin(angle) * out, i === 0 ? 0.24 : 0.18, Math.cos(angle) * out - 0.02)
-    parts.push(feather)
+/** Где эта вершина сейчас, в мировых координатах. */
+export function skinAt(body: SkinnedMesh, spot: number, target = new Vector3()): Vector3 {
+  vertex.fromBufferAttribute(body.geometry.attributes.position, spot)
+  body.applyBoneTransform(spot, vertex)
+  return target.copy(vertex.applyMatrix4(body.matrixWorld))
+}
+
+/** Султан между ушами: страусиные перья в золотой чаше. */
+export function createCrest(): Group {
+  const cup: Patch = (u, v) => {
+    const [y, radius] = profile([[0, -0.03, 0.004], [0.3, 0.01, 0.03], [0.55, 0.035, 0.024], [1, 0.1, 0.056]], v)
+    const angle = u * Math.PI * 2
+    return [Math.sin(angle) * radius, y, Math.cos(angle) * radius]
   }
-  return fuse(parts, matte)
-}
-
-/** Грива: пряди вдоль шеи, перевязанные золотом. Каждая прядь держится за свою кость. */
-export function addMane(scene: Object3D, body: SkinnedMesh) {
-  const crest: [string, number, number, number][] = [
-    ['Neck1', 0, -12.6, 38.4],
-    ['Neck1', 0, -15.2, 40.2],
-    ['Neck2', 0, -17.7, 41.5],
-    ['Neck2', 0, -19.8, 43],
-    ['Neck3', 0, -21.8, 44.4],
-    ['Neck3', 0, -24, 44.6],
-  ]
-  crest.forEach(([boneName, x, y, z], index) => {
-    const bone = scene.getObjectByName(boneName)
-    if (!bone) return
-    const lock = new Group()
-    lock.position.copy(skinPoint(body, x, y, z))
-    const parts: BufferGeometry[] = []
-    for (const side of [-1, 1]) {
-      const long = 0.15 + (index % 2) * 0.03
-      parts.push(paint(new SphereGeometry(1, 6, 5).scale(0.045, long, 0.075).rotateZ(side * 0.42).translate(side * 0.085, -long * 0.62, -0.01), '#2b1c16'))
-      parts.push(paint(new TorusGeometry(0.03, 0.012, 4, 8).rotateX(Math.PI / 2).rotateZ(side * 0.42).translate(side * 0.128, -long * 1.18, -0.01), HERALDRY.gold))
-      parts.push(paint(new ConeGeometry(0.03, 0.08, 6).rotateX(Math.PI).rotateZ(side * 0.3).translate(side * 0.142, -long * 1.45, -0.01), '#2b1c16'))
-    }
-    lock.add(fuse(parts, matte))
-    lock.scale.setScalar(0.9)
-    scene.parent?.add(lock)
-    bone.attach(lock)
+  const gold = [dress(sheet(cup, 28, 14), GOLD), dress(hem(cup, 1, 0.009, { closed: true, steps: 24 }), GOLD), dress(hem(cup, 0.55, 0.008, { closed: true, steps: 18 }), GOLD)]
+  for (let i = 0; i < 6; i += 1) gold.push(rivet(cup, i / 6, 0.78, [0, 0.07, 0], 0.011, 0.008, i % 2 ? IVORY : GEM))
+  const plumes = Array.from({ length: 7 }, (_, i) => {
+    const angle = (i / 6) * Math.PI * 2
+    const [x, z] = i === 6 ? [0, -0.02] : [Math.sin(angle), Math.cos(angle)]
+    const tall = i === 6 ? 0.4 : 0.29
+    const reach = i === 6 ? 0.02 : 0.15
+    const points: Vec[] = [[x * 0.02, 0.06, z * 0.02], [x * reach * 0.35, 0.06 + tall * 0.5, z * reach * 0.35], [x * reach * 0.75, 0.06 + tall * 0.92, z * reach * 0.75 - 0.02], [x * reach * 1.25, 0.06 + tall * 0.82, z * reach * 1.25 - 0.06]]
+    return dress(feather(points, 0.062, [-x, 0.4, i === 6 ? 1 : -z], 60 + i, 64), CREST_FEATHERS[i % 2])
   })
+  const crest = new Group()
+  crest.add(fuse(gold, metal), fuse(plumes, downy))
+  return crest
 }
 
-const REIN_STEPS = 10
+/** Сила встречного ветра для гривы и хвоста. */
+export const gust = { value: 0 }
+
+const hair = (() => {
+  const material = new MeshStandardMaterial({ vertexColors: true, roughness: 0.46, side: DoubleSide })
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = visual.time
+    shader.uniforms.uGust = gust
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float sway;\nuniform float uTime;\nuniform float uGust;')
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        float beat = uTime * (1.6 + uGust * 4.0) + position.y * 420.0 + position.z * 160.0;
+        transformed.x += sin(beat) * sway * (0.00025 + uGust * 0.0007);
+        transformed.y += (uGust * 0.0022 + cos(beat * 0.8) * (0.00015 + uGust * 0.0006)) * sway;`,
+      )
+  }
+  material.customProgramCacheKey = () => 'hair'
+  return craft(material, { map: relief.hair(), size: 0.22, depth: 0.5, rough: 0.3, stain: 0.45 })
+})()
+polish(hair, 0.5)
+
+interface Root {
+  strands: ReturnType<typeof lock>[]
+  /** Вершина тела, за которую держится каждая точка пряди. */
+  hold: number[][]
+}
+
+function weave(body: SkinnedMesh, { strands, hold }: Root): BufferGeometry {
+  const { skinIndex, skinWeight } = body.geometry.attributes
+  const [position, normal, color, index, sway, bones, shares]: number[][] = [[], [], [], [], [], [], []]
+  strands.forEach((strand, k) => {
+    const first = position.length / 3
+    position.push(...strand.position.map((value) => value / 1000))
+    normal.push(...strand.normal)
+    color.push(...strand.color)
+    index.push(...strand.index.map((at) => at + first))
+    strand.along.forEach((t) => {
+      sway.push(t * t)
+      const at = hold[k][Math.min(hold[k].length - 1, Math.round(t * (hold[k].length - 1)))]
+      for (let j = 0; j < 4; j += 1) {
+        bones.push(skinIndex.getComponent(at, j))
+        shares.push(skinWeight.getComponent(at, j))
+      }
+    })
+  })
+  const geometry = build(position, normal, color, index)
+  geometry.setAttribute('sway', new BufferAttribute(new Float32Array(sway), 1))
+  geometry.setAttribute('skinIndex', new BufferAttribute(new Uint16Array(bones), 4))
+  geometry.setAttribute('skinWeight', new BufferAttribute(new Float32Array(shares), 4))
+  return geometry
+}
+
+const grown = new WeakMap<BufferGeometry, BufferGeometry>()
+
+/** Грива и хвост из отдельных прядей на том же скелете, что и конь: качаются вместе с шеей и хвостом. */
+export function addHair(body: SkinnedMesh) {
+  const known = grown.get(body.geometry)
+  const geometry = known ?? weave(body, comb(body))
+  if (!known) grown.set(body.geometry, geometry)
+  const mesh = new SkinnedMesh(geometry, hair)
+  mesh.position.copy(body.position)
+  mesh.quaternion.copy(body.quaternion)
+  mesh.scale.copy(body.scale)
+  mesh.bind(body.skeleton, body.bindMatrix)
+  body.parent?.add(mesh)
+  flagFigure(mesh)
+}
+
+/** Гребень шеи и середина хвоста в позе привязки, в тысячных долях: вперёд-назад и вверх. */
+const CREST: [number, number][] = [[-11.6, 37.6], [-14, 39.4], [-16.6, 41], [-18.8, 42.4], [-20.8, 43.9], [-23, 45], [-25.4, 45.4]]
+const TAIL: number[][] = [[0, 16, 32.4, 0.8], [0.1, 18, 32.7, 1.5], [0.24, 20.4, 30.6, 1.9], [0.4, 21, 27, 2.1], [0.56, 20.8, 23, 2.3], [0.72, 21, 18.6, 2.2], [0.87, 21.8, 14, 1.8], [1, 23, 8.6, 1]]
+
+/** Раскладывает пряди по гребню шеи и вдоль хвоста. */
+function comb(body: SkinnedMesh): Root {
+  const position = body.geometry.attributes.position
+  const points = Array.from({ length: position.count }, (_, i): Vec => [position.getX(i) * 1000, position.getY(i) * 1000, position.getZ(i) * 1000])
+  const neck = points.map((point, i) => ({ point, i })).filter(({ point }) => point[1] < -8 && point[1] > -28 && point[2] > 26)
+  const rump = points.map((point, i) => ({ point, i })).filter(({ point }) => point[1] > 16 && Math.abs(point[0]) < 2.4 && point[2] > 12)
+  const nearest = (list: typeof neck, x: number, y: number, z: number) => {
+    let [best, near] = [0, Infinity]
+    for (const { point, i } of list) {
+      const gap = (point[0] - x) ** 2 + (point[1] - y) ** 2 + (point[2] - z) ** 2
+      if (gap < near) [best, near] = [i, gap]
+    }
+    return best
+  }
+  /** Полутолщина шеи в этом месте: пряди ложатся на неё, а не проваливаются. */
+  const thick = (y: number, z: number) => {
+    let wide = 0
+    for (const { point } of neck) if ((point[1] - y) ** 2 + (point[2] - z) ** 2 < 1.6) wide = Math.max(wide, Math.abs(point[0]))
+    return wide
+  }
+  const random = mulberry32(17)
+  const root: Root = { strands: [], hold: [] }
+  const tint = (tone: number): Vec => [0.034 * tone, 0.018 * tone, 0.012 * tone]
+  const grow = (path: Vec[], out: Vec[], wide: number, hold: number[]) => {
+    const strand = lock(path, out, (t) => wide * Math.min(1, 0.45 + t * 2.4) * (1 - t ** 3 * 0.92), 1, 9)
+    const base = tint(0.7 + random() * 0.9)
+    strand.color = strand.color.map((value, k) => value * base[k % 3])
+    root.strands.push(strand)
+    root.hold.push(hold)
+  }
+  const count = 112
+  for (let layer = 0; layer < 2; layer += 1) {
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < count; i += 1) {
+        const at = Math.min(0.999, (i + random() * 0.9) / count) * (CREST.length - 1)
+        const [low, high] = [CREST[Math.floor(at)], CREST[Math.min(CREST.length - 1, Math.floor(at) + 1)]]
+        const mix = at - Math.floor(at)
+        const [y, z] = [low[0] + (high[0] - low[0]) * mix, low[1] + (high[1] - low[1]) * mix]
+        const long = (layer ? 4.6 : 6.4) * (0.75 + random() * 0.5) * (0.75 + 0.25 * Math.sin((i / count) * Math.PI))
+        const drift = 0.12 + random() * 0.3
+        const lift = 0.25 + layer * 0.3 + random() * 0.35
+        const path: Vec[] = [[side * 0.1, y, z - 0.2], [side * 0.75, y + 0.15, z + 0.35 + layer * 0.25]]
+        for (const d of [0.22, 0.5, 0.78, 1]) {
+          const [py, pz] = [y + long * d * drift + Math.sin(d * 5 + i) * 0.14, z - long * d]
+          path.push([side * (Math.max(thick(py, pz), 0.9) + lift + d * 0.15), py, pz])
+        }
+        grow(path, [[side * 0.3, 0, 1], [side * 0.8, 0, 0.6], [side, 0, 0.1], [side, 0, 0]], 0.36 + random() * 0.34, [nearest(neck, side * 0.8, y, z)])
+      }
+    }
+  }
+  for (let i = 0; i < 230; i += 1) {
+    const angle = (i / 230) * Math.PI * 14 + random() * 0.4
+    const [from, to] = [random() * 0.2, 0.72 + random() * 0.32]
+    const spread = 0.72 + random() * 0.42
+    const [path, out, hold]: [Vec[], Vec[], number[]] = [[], [], []]
+    for (let k = 0; k <= 6; k += 1) {
+      const t = from + ((to - from) * k) / 6
+      const [y, z, radius] = profile(TAIL, t)
+      const [ay, az] = profile(TAIL, Math.min(1, t + 0.03))
+      const [by, bz] = profile(TAIL, Math.max(0, t - 0.03))
+      const size = Math.hypot(ay - by, az - bz) || 1
+      const [ny, nz] = [-(az - bz) / size, (ay - by) / size]
+      const swirl = angle + t * 0.8
+      const [s, c] = [Math.sin(swirl), Math.cos(swirl)]
+      const wide = radius * spread * (1 + Math.sin(t * 9 + i) * 0.08)
+      const point: Vec = [s * wide * 1.12, y + ny * c * wide, z + nz * c * wide]
+      path.push(point)
+      out.push([s, ny * c, nz * c])
+      hold.push(nearest(rump, point[0] * 0.6, y, z))
+    }
+    grow(path, out, 0.44 + random() * 0.4, hold)
+  }
+  return root
+}
+
+const REIN_STEPS = 24
 const reinMaterial = new MeshStandardMaterial({ color: '#3f2113', roughness: 0.7, side: DoubleSide })
 
 /** Поводья от удил к левой руке. Ремень пересчитывается каждый кадр: голова и рука движутся отдельно. */
@@ -116,8 +254,8 @@ export function createReins(space: Object3D, head: Object3D, body: SkinnedMesh, 
   geometry.setIndex(index)
   const mesh = flagFigure(new Mesh(geometry, reinMaterial))
   const bits = [-1, 1].map((side) => {
-    const ring = fuse([paint(new TorusGeometry(0.045, 0.012, 5, 12).rotateY(Math.PI / 2), HERALDRY.gold)], metal)
-    ring.position.copy(skinPoint(body, side * 1.6, -32.2, 36.5))
+    const ring = fuse([dress(new TorusGeometry(0.045, 0.01, 8, 28).rotateY(Math.PI / 2), GOLD), ...rosette([side * 0.012, 0.05, 0], [side, 0, 0], 0.03)], metal)
+    ring.position.copy(skinAt(body, skinSpot(body, side * 1.6, -32.2, 36.5)))
     ring.position.x += side * 0.03
     space.add(ring)
     space.updateWorldMatrix(true, true)
@@ -165,53 +303,68 @@ const SIDE_LINE: [number, number][] = [
   [0.27, -1.13],
   [0.1, -1.2],
 ]
-const COLUMNS = 40
-const ROWS = 5
+const STITCHES = 12
+const COLUMNS = TABS * STITCHES
+const ROWS = 10
+/** Последние два ряда загибают край: у ткани появляется толщина. */
+const LIP = [[0.013, -0.003], [0.013, 0.014]]
 const TOP = 1.36
-const DROP = 0.62
+const DROP = 0.64
 
 /** Попона: два свободных полотнища по бокам. Ноль в кости спины, чтобы ткань наклонялась вместе с телом. */
 export function createHousing(back: Vector3) {
   const group = new Group()
   const line = smoothLine()
+  const rows = ROWS + LIP.length
+  const fringe = weld(tassel(0.0042))
   const panels = [1, -1].map((side) => {
     const geometry = new BufferGeometry()
-    const count = (COLUMNS + 1) * (ROWS + 1)
+    const count = (COLUMNS + 1) * (rows + 1)
     const position = new BufferAttribute(new Float32Array(count * 3), 3)
     const uv = new Float32Array(count * 2)
     const index: number[] = []
-    for (let row = 0; row <= ROWS; row += 1) {
+    for (let row = 0; row <= rows; row += 1) {
       for (let i = 0; i <= COLUMNS; i += 1) {
         const at = row * (COLUMNS + 1) + i
         uv[at * 2] = i / COLUMNS
-        uv[at * 2 + 1] = 1 - row / ROWS
-        if (row < ROWS && i < COLUMNS) index.push(at, at + COLUMNS + 1, at + 1, at + 1, at + COLUMNS + 1, at + COLUMNS + 2)
+        uv[at * 2 + 1] = 1 - Math.min(1, row / ROWS) * hemAt(i / COLUMNS) + 0.004
+        if (row < rows && i < COLUMNS) index.push(at, at + COLUMNS + 1, at + 1, at + 1, at + COLUMNS + 1, at + COLUMNS + 2)
       }
     }
     geometry.setAttribute('position', position)
     geometry.setAttribute('uv', new BufferAttribute(uv, 2))
     geometry.setIndex(index)
-    group.add(flagFigure(new Mesh(geometry, housingFabric())))
-    return { side, geometry, position }
+    const tassels = flagFigure(new InstancedMesh(fringe, downy, TABS))
+    group.add(flagFigure(new Mesh(geometry, housingFabric())), tassels)
+    return { side, geometry, position, tassels }
   })
 
+  const spot = new Matrix4()
   /** `beat` — доля шага, `swing` — сила раскачки, `wind` — встречный ветер. */
   const wave = (time: number, beat: number, swing: number, wind: number) => {
-    for (const { side, geometry, position } of panels) {
+    for (const { side, geometry, position, tassels } of panels) {
       for (let i = 0; i <= COLUMNS; i += 1) {
         const { x, z, nx, nz } = line[i]
         const u = i / COLUMNS
-        const pleat = Math.sin(u * Math.PI * 18) * 0.024
+        const pleat = Math.sin(u * Math.PI * 18) * 0.026 + Math.sin(u * Math.PI * 41 + 1) * 0.006
         const sway = Math.sin(beat * Math.PI * 2 + u * 7 + side * 0.8) * 0.055 * swing + Math.sin(time * 1.7 + u * 9 + side) * 0.012
-        for (let row = 0; row <= ROWS; row += 1) {
-          const d = row / ROWS
-          const out = d * (0.075 + wind * 0.04) + d * d * (pleat + sway)
-          const y = TOP - DROP * d + d * d * Math.abs(sway) * 0.5
+        const long = hemAt(u)
+        for (let row = 0; row <= rows; row += 1) {
+          const d = Math.min(1, row / ROWS) * long
+          const [lipOut, lipUp] = row > ROWS ? LIP[row - ROWS - 1] : [0, 0]
+          const out = d * (0.075 + wind * 0.04) + d * d * (pleat + sway) + lipOut
+          const y = TOP - DROP * d + d * d * Math.abs(sway) * 0.5 + lipUp
           position.setXYZ(row * (COLUMNS + 1) + i, side * (x + nx * out) - back.x, y - back.y, z + nz * out - d * d * wind * 0.16 - back.z)
         }
       }
       position.needsUpdate = true
       geometry.computeVertexNormals()
+      for (let i = 0; i < TABS; i += 1) {
+        const at = ROWS * (COLUMNS + 1) + i * STITCHES + STITCHES / 2
+        const tilt = Math.sin(beat * Math.PI * 2 + i + side) * 0.35 * swing + Math.sin(time * 2.1 + i * 1.7) * 0.05
+        tassels.setMatrixAt(i, spot.makeRotationX(tilt - wind * 0.4).setPosition(position.getX(at), position.getY(at) + 0.012, position.getZ(at)))
+      }
+      tassels.instanceMatrix.needsUpdate = true
     }
   }
   wave(0, 0, 0, 0)
@@ -243,11 +396,4 @@ function smoothLine() {
     const length = Math.hypot(bx - ax, bz - az)
     return { x, z, nx: -(bz - az) / length, nz: (bx - ax) / length }
   })
-}
-
-/** Стремя под ступнёй и ремень к седлу. */
-export function createStirrup(): Mesh {
-  const arch = new TorusGeometry(0.075, 0.013, 5, 12, Math.PI).translate(0, 0.02, 0)
-  const tread = new CylinderGeometry(0.016, 0.016, 0.17, 6).rotateZ(Math.PI / 2).translate(0, 0.02, 0)
-  return fuse([paint(arch, HERALDRY.gold), paint(tread, HERALDRY.gold)], metal)
 }

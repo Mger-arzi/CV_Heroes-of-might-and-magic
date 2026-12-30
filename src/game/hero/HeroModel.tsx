@@ -1,8 +1,9 @@
-import { Component, Suspense, useMemo, useRef, type ReactNode } from 'react'
+import { Component, Suspense, useEffect, useMemo, useRef, type ReactNode } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { useGLTF } from '@react-three/drei'
 import type { Group, Mesh } from 'three'
 import { assetFiles } from '../../config/assets.ts'
+import { easeFigure } from '../detail/figure.ts'
 import { clamp, lerp, smoothstep } from '../math.ts'
 import { useGameStore } from '../../store/gameStore.ts'
 import { introSalute } from '../intro.ts'
@@ -11,11 +12,15 @@ import { surfaceY } from '../world/height.ts'
 import { ProceduralHero } from './Hero.tsx'
 import { HoofDust } from './HoofDust.tsx'
 import { createMountedKnight } from './mountedKnight.ts'
-import { CRUISE_SPEED } from './steering.ts'
+import { CRUISE_SPEED, HAUNCH } from './steering.ts'
 
 /** Длина полного шага в клипах коня, измерена по копытам. Темп считается из неё, чтобы ноги не скользили. */
-const WALK_STRIDE = 1.35
-const GALLOP_STRIDE = 2.5
+const WALK_STRIDE = 1.2
+const GALLOP_STRIDE = 2.95
+/** На сколько поднимается перед коня на развороте, в радианах. */
+const REAR = 0.42
+/** Мельче этого детали доспеха с обычной высоты камеры не видны. */
+const FAR_CELL = 0.03
 
 if (assetFiles.horseModel) useGLTF.preload(assetFiles.horseModel)
 if (assetFiles.knightModel) useGLTF.preload(assetFiles.knightModel)
@@ -39,7 +44,9 @@ function MountedKnight() {
   const hero = useMemo(() => createMountedKnight(horse, knight), [horse, knight])
   const root = useRef<Group>(null)
   const ring = useRef<Mesh>(null)
-  const pose = useRef({ walk: 0, gallop: 0, phase: 0, pitch: 0, roll: 0, bank: 0, wind: 0, speed: 0, lean: 0 })
+  const pose = useRef({ walk: 0, gallop: 0, phase: 0, pitch: 0, roll: 0, bank: 0, wind: 0, speed: 0, lean: 0, rear: 0, surge: 0, surgeSpeed: 0, look: 0 })
+
+  useEffect(() => easeFigure(hero.group, FAR_CELL), [hero])
 
   useFrame((state, frameDelta) => {
     const group = root.current
@@ -49,13 +56,17 @@ function MountedKnight() {
     const scale = assetFiles.heroScale
     const ease = (rate: number) => 1 - Math.exp(-rate * delta)
 
+    now.rear += (motion.rear - now.rear) * ease(motion.rear > now.rear ? 18 : 11)
+    now.look += (motion.look - now.look) * ease(9)
+
     // На развороте на месте конь переступает ногами.
     const pace = Math.max(motion.speed, Math.abs(motion.turn) * 0.75)
-    const gallop = smoothstep(2.8, 5.4, pace)
-    const walk = smoothstep(0.05, 0.8, pace) * (1 - gallop)
-    now.walk += (walk - now.walk) * ease(9)
-    now.gallop += (gallop - now.gallop) * ease(9)
-    now.phase = (now.phase + (pace * delta) / (lerp(WALK_STRIDE, GALLOP_STRIDE, now.gallop) * scale)) % 1
+    const gallop = smoothstep(2.8, 5.4, motion.speed)
+    const walk = smoothstep(0.05, 0.8, pace) * (1 - gallop) * (1 - now.rear)
+    now.walk += (walk - now.walk) * ease(12)
+    now.gallop += (gallop - now.gallop) * ease(12)
+    const steps = (pace * delta) / (lerp(WALK_STRIDE, GALLOP_STRIDE, now.gallop) * scale)
+    now.phase = (now.phase + (motion.reverse ? -steps : steps) + 1) % 1
 
     const reach = 0.95 * scale
     const forwardX = Math.sin(motion.yaw)
@@ -66,18 +77,25 @@ function MountedKnight() {
     const tilt =
       surfaceY(motion.x - forwardZ * 0.4, motion.z + forwardX * 0.4) -
       surfaceY(motion.x + forwardZ * 0.4, motion.z - forwardX * 0.4)
-    now.pitch += (clamp(Math.atan2(rise, reach * 2), -0.4, 0.4) - now.pitch) * ease(8)
-    now.roll += (clamp(Math.atan2(tilt, 0.8) * 0.4, -0.14, 0.14) - now.roll) * ease(8)
-    now.bank += (clamp(motion.turn * motion.speed * 0.02, -0.17, 0.17) - now.bank) * ease(6)
+    now.pitch += (clamp(Math.atan2(rise, reach * 2), -0.4, 0.4) - now.pitch) * ease(11)
+    now.roll += (clamp(Math.atan2(tilt, 0.8) * 0.4, -0.14, 0.14) - now.roll) * ease(9)
+    now.bank += (clamp(motion.turn * motion.speed * 0.0095, -0.28, 0.28) - now.bank) * ease(8)
 
-    const change = delta > 0 ? (motion.speed - now.speed) / delta : 0
+    const change = delta > 0 ? clamp((motion.speed - now.speed) / delta, -40, 40) : 0
     now.speed = motion.speed
+    // На рывке и на торможении конь садится на задние ноги, потом пружинит обратно.
+    const surge = change > 0 ? change * 0.003 : change * -0.0052
+    now.surgeSpeed += ((surge - now.surge) * 210 - now.surgeSpeed * 15) * delta
+    now.surge += now.surgeSpeed * delta
     const drive = motion.speed / CRUISE_SPEED
-    now.wind += (drive - now.wind) * ease(3)
-    now.lean += (drive * 0.2 + clamp(change * 0.018, -0.12, 0.1) - now.pitch * 0.5 - now.lean) * ease(6)
+    now.wind += (drive - now.wind) * ease(5)
+    const lift = now.rear * REAR + now.surge
+    now.lean += (drive * 0.2 + clamp(change * 0.01, -0.2, 0.16) + now.rear * 0.34 - now.pitch * 0.5 - now.lean) * ease(9)
 
-    group.position.set(motion.x, motion.y - 0.06, motion.z)
-    group.rotation.set(-now.pitch, Math.PI - motion.yaw, now.roll + now.bank, 'YXZ')
+    // Перед поднимается вокруг задних копыт, поэтому они остаются на земле.
+    const back = HAUNCH * (Math.cos(lift) - 1)
+    group.position.set(motion.x + forwardX * back, motion.y - 0.06 + HAUNCH * Math.sin(lift), motion.z + forwardZ * back)
+    group.rotation.set(-now.pitch - lift, Math.PI - motion.yaw, now.roll + now.bank, 'YXZ')
     hero.update({
       walk: now.walk,
       gallop: now.gallop,
@@ -87,19 +105,27 @@ function MountedKnight() {
       wind: now.wind,
       lean: now.lean,
       bank: now.bank * 0.5,
+      rear: now.rear,
+      look: now.look,
       salute: useGameStore.getState().phase === 'intro' ? introSalute() : 0,
     })
-    // Игровой круг под конём на крупном плане лишний.
-    if (ring.current) ring.current.visible = useGameStore.getState().phase === 'playing'
+    if (ring.current) {
+      // Игровой круг на крупном плане лишний. Он лежит на земле, даже когда конь встаёт на задние ноги.
+      ring.current.visible = useGameStore.getState().phase === 'playing'
+      ring.current.position.set(motion.x, motion.y + 0.06, motion.z)
+      ring.current.rotation.set(-now.pitch - Math.PI / 2, Math.PI - motion.yaw, 0, 'YXZ')
+    }
   })
 
   return (
-    <group ref={root} scale={assetFiles.heroScale}>
-      <mesh ref={ring} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.1, 0]} raycast={() => null}>
+    <group>
+      <mesh ref={ring} scale={assetFiles.heroScale} raycast={() => null}>
         <ringGeometry args={[1.42, 1.58, 40]} />
         <meshBasicMaterial color="#ffe7a3" transparent opacity={0.6} depthWrite={false} polygonOffset polygonOffsetFactor={-30} polygonOffsetUnits={-60} />
       </mesh>
-      <primitive object={hero.group} />
+      <group ref={root} scale={assetFiles.heroScale}>
+        <primitive object={hero.group} />
+      </group>
     </group>
   )
 }

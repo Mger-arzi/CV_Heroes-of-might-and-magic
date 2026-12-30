@@ -1,6 +1,8 @@
 import { BoxGeometry, CircleGeometry, ConeGeometry, CylinderGeometry, ExtrudeGeometry, IcosahedronGeometry, Shape, TorusGeometry, type BufferGeometry } from 'three'
+import { painted, roofCourse } from '../castles/masonry.ts'
 import { mulberry32 } from '../math.ts'
 import { joined, tinted } from './shapes.ts'
+import { Skin } from './skins.ts'
 
 /** Где над полом кончается труба: отсюда идёт дым. Сдвиг вбок, высота, сдвиг вперёд. */
 export const TAVERN_CHIMNEY: [number, number, number] = [1.12, 4.25, -0.5]
@@ -41,13 +43,13 @@ function beam(from: [number, number], to: [number, number], out: number, face: '
 export function houseShape(): BufferGeometry {
   const rand = mulberry32(77)
   const pick = (list: string[]) => list[Math.floor(rand() * list.length)]
-  return joined([...walls(pick, rand), ...timber(), ...roof(pick), ...chimney(pick, rand), ...entrance(), ...windowFrames(), ...yard(rand)])
+  return joined([...walls(pick), ...timber(), ...roof(pick), ...chimney(), ...entrance(), ...windowFrames(), ...yard(rand)])
 }
 
-function walls(pick: (list: string[]) => string, rand: () => number): BufferGeometry[] {
+function walls(pick: (list: string[]) => string): BufferGeometry[] {
   const parts = [
     box([BASE.x * 2 + 0.2, 0.76, BASE.z * 2 + 0.2], [0, -0.22, 0], '#8b8373', '#6f685b'),
-    box([BASE.x * 2, BASE.top, BASE.z * 2], [0, BASE.top / 2, 0], '#aaa18f', '#857c6d'),
+    painted(new BoxGeometry(BASE.x * 2, BASE.top, BASE.z * 2).translate(0, BASE.top / 2, 0), STONE, 0.2, Skin.masonry, 1.4),
     box([UPPER.x * 2, UPPER.top - BASE.top, UPPER.z * 2], [0, (BASE.top + UPPER.top) / 2, 0], PLASTER, PLASTER_LOW),
   ]
   // Угловые камни вперевязку.
@@ -57,20 +59,6 @@ function walls(pick: (list: string[]) => string, rand: () => number): BufferGeom
         const long = row % 2 === 0
         parts.push(box([long ? 0.42 : 0.26, 0.25, long ? 0.26 : 0.42], [x * (BASE.x - (long ? 0.15 : 0.07)), 0.28 + row * 0.26, z * (BASE.z - (long ? 0.07 : 0.15))], pick(STONE)))
       }
-    }
-  }
-  // Отдельные камни выступают из кладки. На фасаде они обходят дверь и окна.
-  for (let i = 0; i < 34; i += 1) {
-    const size: Spot = [0.2 + rand() * 0.16, 0.12 + rand() * 0.07, 0.07]
-    const y = 0.26 + rand() * 0.8
-    const side = i % 4
-    const along = (rand() - 0.5) * 2
-    if (side < 2) {
-      const x = along * (BASE.x - 0.45)
-      if (side === 0 && (Math.abs(x) < 0.55 || y > 0.4)) continue
-      parts.push(box(size, [x, y, (side === 0 ? 1 : -1) * BASE.z], pick(STONE)))
-    } else {
-      parts.push(box([0.07, size[1], size[0]], [(side === 2 ? 1 : -1) * BASE.x, y, along * (BASE.z - 0.45)], pick(STONE)))
     }
   }
   return parts
@@ -101,22 +89,15 @@ function timber(): BufferGeometry[] {
   return parts
 }
 
-/** Скат из рядов черепицы внахлёст. Ряды сдвинуты, цвета перемешаны. */
-function slope(pick: (list: string[]) => string, half: number, run: number, rise: number, rows: number, columns: number): BufferGeometry[] {
-  const parts: BufferGeometry[] = []
+/** Скат из рядов черепицы внахлёст, от конька вниз. `turn` — в какую сторону он смотрит. */
+function slope(half: number, run: number, rise: number, foot: number, turn: number): BufferGeometry[] {
+  const rows = 6
   const angle = Math.atan2(rise, run)
   const step = Math.hypot(run, rise) / rows
-  const width = (half * 2) / columns
-  for (let row = 0; row < rows; row += 1) {
+  return Array.from({ length: rows }, (_, row) => {
     const t = (row + 0.5) / rows
-    for (let column = 0; column < columns; column += 1) {
-      const tile = new BoxGeometry(width * 0.97, 0.09, step * 1.25)
-        .rotateX(angle + 0.09)
-        .translate(-half + (column + 0.5) * width, rise * (1 - t) + 0.05 + ((row + column) % 2) * 0.012, run * t)
-      parts.push(tinted(tile, pick(TILES)))
-    }
-  }
-  return parts
+    return roofCourse(half * 2, step, angle - 0.05, turn, [Math.sin(turn) * run * t, foot + rise * (1 - t) + 0.06, Math.cos(turn) * run * t], TILES)
+  })
 }
 
 function roof(pick: (list: string[]) => string): BufferGeometry[] {
@@ -129,10 +110,9 @@ function roof(pick: (list: string[]) => string): BufferGeometry[] {
   gable.lineTo(0, RIDGE - 0.04)
   gable.lineTo(UPPER.z, UPPER.top - 0.02)
   const attic = new ExtrudeGeometry(gable, { depth: UPPER.x * 2, bevelEnabled: false }).translate(0, 0, -UPPER.x).rotateY(Math.PI / 2)
-  const front = slope(pick, half, run, rise, 7, 11).map((part) => part.translate(0, foot, 0))
-  const back = slope(pick, half, run, rise, 7, 11).map((part) => part.rotateY(Math.PI).translate(0, foot, 0))
-  const parts = [tinted(attic, PLASTER, PLASTER_LOW), ...front, ...back]
-  for (let i = 0; i < 9; i += 1) parts.push(box([(half * 2) / 9 - 0.02, 0.13, 0.24], [-half + ((i + 0.5) * half * 2) / 9, RIDGE + 0.1, 0], pick(TILES)))
+  const parts = [tinted(attic, PLASTER, PLASTER_LOW), ...slope(half, run, rise, foot, 0), ...slope(half, run, rise, foot, Math.PI)]
+  // Коньковая черепица: полукруглые черепки внахлёст.
+  for (let i = 0; i < 11; i += 1) parts.push(tinted(new CylinderGeometry(0.115, 0.1, (half * 2) / 11 + 0.03, 10).rotateZ(Math.PI / 2).translate(-half + ((i + 0.5) * half * 2) / 11, RIDGE + 0.05, 0), pick(TILES), TILES[3]))
   // Ветровые доски закрывают торец черепицы.
   for (const side of [-1, 1]) {
     parts.push(beam([-run, foot - 0.03], [0.03, RIDGE], side * (half + 0.02), 'x', 0.14), beam([run, foot - 0.03], [-0.03, RIDGE], side * (half + 0.02), 'x', 0.14))
@@ -147,26 +127,21 @@ function roof(pick: (list: string[]) => string): BufferGeometry[] {
   nose.lineTo(0.42, 2.4)
   parts.push(tinted(new ExtrudeGeometry(nose, { depth: 1.1, bevelEnabled: false }).translate(0, 0, 0.12), PLASTER, PLASTER_LOW))
   for (const side of [-1, 1]) {
-    for (let row = 0; row < 5; row += 1) {
-      const tile = new BoxGeometry(0.72, 0.08, 0.27).rotateZ(-side * 0.74).translate(side * 0.27, 3.17, 0.24 + row * 0.26)
-      parts.push(tinted(tile, pick(TILES)))
-    }
+    for (const row of [0, 1]) parts.push(roofCourse(1.3, 0.35, 0.69, (side * Math.PI) / 2, [side * (0.13 + row * 0.27), 3.32 - row * 0.245, 0.76], TILES))
     parts.push(beam([side * 0.4, 2.4], [side * 0.4, 2.94], 1.24, 'z', 0.08))
   }
-  parts.push(box([0.12, 0.1, 1.34], [0, 3.44, 0.76], TILES[3]))
+  parts.push(tinted(new CylinderGeometry(0.075, 0.075, 1.34, 10).rotateX(Math.PI / 2).translate(0, 3.42, 0.76), TILES[1], TILES[3]))
   return parts
 }
 
-function chimney(pick: (list: string[]) => string, rand: () => number): BufferGeometry[] {
+function chimney(): BufferGeometry[] {
   const [x, top, z] = TAVERN_CHIMNEY
-  const parts = [box([0.46, 1.7, 0.46], [x, top - 1.02, z], '#a39a88', '#7d7566'), box([0.62, 0.12, 0.62], [x, top - 0.18, z], '#c4bba8')]
-  for (let i = 0; i < 7; i += 1) {
-    const front = i % 2 === 0
-    const slide = (rand() - 0.5) * 0.24
-    const y = top - 1 + i * 0.11
-    parts.push(box(front ? [0.2, 0.1, 0.05] : [0.05, 0.1, 0.2], front ? [x + slide, y, z + 0.23] : [x + 0.23, y, z + slide], pick(STONE)))
-  }
-  for (const dx of [-0.12, 0.12]) parts.push(tinted(new CylinderGeometry(0.08, 0.1, 0.22, 6).translate(x + dx, top - 0.03, z), '#a5533c', '#7c3a2a'))
+  const parts = [
+    painted(new BoxGeometry(0.46, 1.7, 0.46).translate(x, top - 1.02, z), STONE, 0, Skin.masonry, 2),
+    box([0.62, 0.12, 0.62], [x, top - 0.18, z], '#c4bba8'),
+    box([0.54, 0.07, 0.54], [x, top - 0.28, z], '#aaa18f'),
+  ]
+  for (const dx of [-0.12, 0.12]) parts.push(tinted(new CylinderGeometry(0.08, 0.1, 0.22, 12).translate(x + dx, top - 0.03, z), '#a5533c', '#7c3a2a'))
   return parts
 }
 

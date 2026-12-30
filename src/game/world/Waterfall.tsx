@@ -5,8 +5,8 @@ import { WATERFALL } from '../../config/worldConfig.ts'
 import { lightUniforms } from '../lighting/sceneLight.ts'
 import { mulberry32, once } from '../math.ts'
 import { WATER_LEVEL } from './height.ts'
-import { crag } from './rockShapes.ts'
-import { facetMaterial, joined } from './shapes.ts'
+import { crag, heap } from './rockShapes.ts'
+import { stoneMaterial } from './stoneMaterial.ts'
 
 /** Путь воды сверху вниз: назад от озера, высота, полуширина. */
 const PATH: [number, number, number][] = [
@@ -16,7 +16,7 @@ const PATH: [number, number, number][] = [
 
 /** Скалы вокруг струи: верхний порог, нижний порог и берега по бокам. */
 const cliffShape = once((): BufferGeometry =>
-  joined([
+  heap([
     crag(701, { size: [1.3, 2.9, 1.5], at: [0, 1.95, -3.35], corners: 18, taper: 0.12, moss: 0.2 }),
     crag(702, { size: [1.5, 1.25, 0.95], at: [0, 0.9, -1.35], corners: 18, taper: 0.08, moss: 0.3 }),
     crag(703, { size: [0.95, 2.9, 1.15], at: [-1.55, 2.3, -2.5], lean: [0, 0.06, 0.4], corners: 18, taper: 0.4, moss: 0.4 }),
@@ -176,7 +176,7 @@ export function Waterfall() {
 
   return (
     <group position={[WATERFALL.x, WATER_LEVEL, WATERFALL.z]} rotation={[0, WATERFALL.turn, 0]}>
-      <mesh geometry={cliffShape()} material={facetMaterial} castShadow receiveShadow raycast={() => null} />
+      <mesh geometry={cliffShape()} material={stoneMaterial} castShadow receiveShadow raycast={() => null} />
       <mesh geometry={sheet} material={sheetMaterial} raycast={() => null} />
       <mesh geometry={foam} material={foamMaterial} position={[0, 0.03, 0.25]} renderOrder={1} raycast={() => null} />
       <points geometry={spray} material={sprayMaterial} renderOrder={2} raycast={() => null} />

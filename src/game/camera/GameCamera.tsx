@@ -36,6 +36,11 @@ const view = {
   zoom: motion.zoom,
   slideX: 0,
   slideZ: 0,
+  /** Скорость камеры и прошлое место всадника: по ним она едет вровень с ним. */
+  speedX: 0,
+  speedZ: 0,
+  heroX: NaN,
+  heroZ: NaN,
   /** Точка карты, которая должна остаться под курсором при масштабе колесом. */
   anchor: null as null | { sx: number; sy: number; x: number; z: number },
 }
@@ -234,13 +239,13 @@ export function GameCamera() {
     if (motion.zoom !== landing || view.zoom - landing < 0.005) landing = 0
     view.zoom += (motion.zoom - view.zoom) * (motion.snapCamera && prefersCalm() ? 1 : ease(filming ? 0 : landing ? 2 : 9))
     if (motion.follow || !playing) {
-      const target = heroLook(view.zoom)
-      const rate = motion.snapCamera || !playing ? 1 : ease(3.6)
-      view.x += (target.x - view.x) * rate
-      view.z += (target.z - view.z) * rate
+      followHero(heroLook(view.zoom), motion.snapCamera || !playing ? 0 : delta)
       view.anchor = null
     } else if (!motion.dragging) {
       if (playing && !state.openCastleId) edgeScroll(gl.domElement, pointer.current, delta)
+      view.heroX = NaN
+      view.speedX = 0
+      view.speedZ = 0
       slide(view.slideX * delta, view.slideZ * delta)
       view.slideX *= Math.exp(-5.5 * delta)
       view.slideZ *= Math.exp(-5.5 * delta)
@@ -320,6 +325,39 @@ let transition = 0
 function slide(dx: number, dz: number) {
   view.x = clamp(view.x + dx, -LIMIT, LIMIT)
   view.z = clamp(view.z + dz, -LIMIT, LIMIT)
+}
+
+/** Жёсткость, с которой камера держится за всадника. */
+const HOLD = 5.2
+
+/**
+ * Камера на пружине. Она знает скорость всадника, поэтому на ровном ходу не отстаёт от него,
+ * а на старте и остановке трогается и тормозит мягко. Нулевой шаг ставит её на место сразу.
+ */
+function followHero(target: { x: number; z: number }, delta: number) {
+  const fresh = delta === 0 || Number.isNaN(view.heroX)
+  const goX = fresh ? 0 : (target.x - view.heroX) / delta
+  const goZ = fresh ? 0 : (target.z - view.heroZ) / delta
+  view.heroX = target.x
+  view.heroZ = target.z
+  if (delta === 0) {
+    view.x = target.x
+    view.z = target.z
+    view.speedX = 0
+    view.speedZ = 0
+    return
+  }
+  // Короткими шагами: на редких кадрах пружина не раскачивается.
+  const parts = Math.ceil(delta / 0.017)
+  const step = delta / parts
+  for (let i = parts - 1; i >= 0; i -= 1) {
+    const atX = target.x - goX * step * i
+    const atZ = target.z - goZ * step * i
+    view.speedX += ((atX - view.x) * HOLD * HOLD + (goX - view.speedX) * 2 * HOLD) * step
+    view.speedZ += ((atZ - view.z) * HOLD * HOLD + (goZ - view.speedZ) * 2 * HOLD) * step
+    view.x += view.speedX * step
+    view.z += view.speedZ * step
+  }
 }
 
 /** Издалека видно всё королевство, вблизи камера держится за всадника. */

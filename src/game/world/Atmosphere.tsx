@@ -2,10 +2,10 @@ import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import {
   AdditiveBlending,
+  BoxGeometry,
   BufferGeometry,
   Color,
   Float32BufferAttribute,
-  MeshLambertMaterial,
   Object3D,
   ShaderMaterial,
   Vector2,
@@ -14,8 +14,8 @@ import {
 import { HALF, HOUSES, LANDMARKS } from '../../config/worldConfig.ts'
 import { mulberry32, smoothstep } from '../math.ts'
 import { motion, visual } from '../motion.ts'
+import { CLOUD_HALF, cloudMaterial } from './cloudVolume.ts'
 import { surfaceY } from './height.ts'
-import { cloudShape } from './shapes.ts'
 import { TAVERN_CHIMNEY } from './tavernShape.ts'
 import { villageHouses } from './villageShapes.ts'
 
@@ -174,9 +174,9 @@ const cloud = new Object3D()
 
 /** Облака плывут над окраинами и тают, когда камера опускается, чтобы не закрывать дорогу. */
 function Clouds() {
-  const geometry = useMemo(() => cloudShape(), [])
+  const geometry = useMemo(() => new BoxGeometry(CLOUD_HALF.x * 2, CLOUD_HALF.y * 2, CLOUD_HALF.z * 2), [])
   const ref = useRef<InstancedMesh>(null)
-  const material = useMemo(() => new MeshLambertMaterial({ vertexColors: true, transparent: true }), [])
+  const material = useMemo(() => cloudMaterial(), [])
   const seeds = useMemo(() => {
     const rand = mulberry32(31)
     return Array.from({ length: CLOUDS }, (_, i) => ({
@@ -194,18 +194,24 @@ function Clouds() {
     const shown = smoothstep(0.5, 0.8, motion.viewZoom)
     mesh.visible = shown > 0.01
     if (!mesh.visible) return
-    material.opacity = 0.82 * shown
+    material.uniforms.uShown.value = 0.92 * shown
     seeds.forEach((item, index) => {
       const x = ((item.x + visual.time.value * item.speed) % (SPAN * 2)) - SPAN
-      const edge = smoothstep(0, 22, SPAN - Math.abs(x))
+      const edge = Math.max(0.001, smoothstep(0, 22, SPAN - Math.abs(x)))
       cloud.position.set(x, item.y, item.z)
       cloud.rotation.y = item.turn
-      cloud.scale.set(item.size * edge, item.size * edge * 0.6, item.size * edge)
+      cloud.scale.set(item.size * edge, item.size * edge * 0.72, item.size * edge)
       cloud.updateMatrix()
       mesh.setMatrixAt(index, cloud.matrix)
     })
     mesh.instanceMatrix.needsUpdate = true
   })
-  useEffect(() => () => material.dispose(), [material])
+  useEffect(
+    () => () => {
+      geometry.dispose()
+      material.dispose()
+    },
+    [geometry, material],
+  )
   return <instancedMesh ref={ref} args={[geometry, material, CLOUDS]} frustumCulled={false} raycast={() => null} />
 }

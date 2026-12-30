@@ -4,6 +4,7 @@ import { ACESFilmicToneMapping, PCFShadowMap, SRGBColorSpace } from 'three'
 import { graphicsLevel, useGameStore } from '../store/gameStore.ts'
 import type { GraphicsLevel } from '../types/game.ts'
 import { GameCamera } from './camera/GameCamera.tsx'
+import { Detail } from './detail/Detail.tsx'
 import { Hero } from './hero/HeroModel.tsx'
 import { HeroController } from './hero/HeroController.tsx'
 import { DayNightCycle } from './lighting/DayNightCycle.tsx'
@@ -11,6 +12,7 @@ import { FillEnvironment } from './lighting/FillEnvironment.tsx'
 import { PostEffects } from './lighting/PostEffects.tsx'
 import { Quality } from './lighting/Quality.tsx'
 import { Sky } from './lighting/Sky.tsx'
+import { SMALL_LAYER } from './world/Instances.tsx'
 import { World } from './world/World.tsx'
 
 /** Счётчик кадров нужен редко, поэтому грузится только по F3. */
@@ -31,7 +33,8 @@ export function GameCanvas() {
       frameloop={paused ? 'never' : 'always'}
       camera={{ position: [40, 70, 40], fov: 32, near: 0.1, far: 700 }}
       gl={{ antialias: false, powerPreference: 'high-performance' }}
-      onCreated={({ gl }) => {
+      onCreated={({ gl, camera }) => {
+        camera.layers.enable(SMALL_LAYER)
         gl.shadowMap.enabled = true
         gl.shadowMap.type = PCFShadowMap
         gl.toneMapping = ACESFilmicToneMapping
@@ -44,10 +47,12 @@ export function GameCanvas() {
         <DayNightCycle />
         <FillEnvironment />
         <Sky />
+        {/* Сначала считается движение, потом его рисуют модель и камера: иначе они расходились бы на кадр и конь дрожал. */}
+        <HeroController />
         <World />
         <Hero />
-        <HeroController />
         <GameCamera />
+        <Detail />
         <PostEffects />
         <Quality />
         <SceneReady />

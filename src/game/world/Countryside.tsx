@@ -6,18 +6,18 @@ import { mulberry32, prefersCalm } from '../math.ts'
 import { farmShape, sheepShape, soilMaterial, soilShape, wheatItems } from './farmShapes.ts'
 import { heightAt } from './height.ts'
 import { Instances } from './Instances.tsx'
-import { facetMaterial, foliageMaterial, wheatShape } from './shapes.ts'
+import { facetMaterial, grassBladeMaterial, wheatShape } from './shapes.ts'
 
 const WHEAT: [number, number, number][] = [[1, 1, 1], [1.08, 1.02, 0.9], [0.92, 0.95, 0.86]]
 
 /** Пшеничные поля и луг с овцами. */
 export function Countryside() {
-  const wheat = useMemo(() => wheatShape(), [])
+  const wheat = useMemo(() => [wheatShape(), wheatShape(true)], [])
   return (
     <group>
       <mesh geometry={soilShape()} material={soilMaterial} receiveShadow raycast={() => null} />
       <mesh geometry={farmShape()} material={facetMaterial} castShadow receiveShadow raycast={() => null} />
-      <Instances items={wheatItems()} geometry={wheat} material={foliageMaterial} tints={WHEAT} receiveShadow />
+      <Instances items={wheatItems()} geometry={wheat[0]} light={wheat[1]} material={grassBladeMaterial} tints={WHEAT} receiveShadow small />
       <Flock />
     </group>
   )

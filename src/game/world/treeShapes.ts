@@ -1,145 +1,164 @@
-import { BufferGeometry, Color, CylinderGeometry, Float32BufferAttribute, OctahedronGeometry, Vector3 } from 'three'
+import { Color, ConeGeometry, CylinderGeometry, IcosahedronGeometry, OctahedronGeometry, type BufferGeometry } from 'three'
 import { mulberry32 } from '../math.ts'
-import { BARK, joined, limb, lump, tinted } from './shapes.ts'
+import { Branches, crown, paw, type Puff } from './foliage.ts'
+import { joined, limb, tinted, type Spot } from './shapes.ts'
+import { Skin } from './skins.ts'
 
-/** Чуть меняет оттенок каждой грани, чтобы крона не была одноцветной. */
-function dappled(geometry: BufferGeometry, seed: number, power = 0.16): BufferGeometry {
-  const rand = mulberry32(seed)
-  const color = geometry.getAttribute('color')
-  for (let i = 0; i < color.count; i += 3) {
-    const shade = 1 - power / 2 + rand() * power
-    const warm = 1 + (rand() - 0.4) * power * 0.7
-    for (let k = i; k < i + 3; k += 1) color.setXYZ(k, color.getX(k) * shade * warm, color.getY(k) * shade, color.getZ(k) * shade)
-  }
-  return geometry
-}
+type Tones = [string, string]
+
+const BARK: Tones = ['#8a745c', '#55432f']
+
+/** Ствол и сучья с корой. */
+const wood = (from: Spot, to: Spot, low: number, high: number, tones: Tones = BARK, sides = 9) => limb(from, to, low, high, tones, sides, Skin.bark)
+
+/** Стволы и сучья издалека: граней вдвое меньше. */
+const plainWood: typeof wood = (from, to, low, high, tones, sides = 9) => wood(from, to, low, high, tones, sides > 7 ? 5 : 3)
 
 interface Fir {
   seed: number
   height: number
   radius: number
   layers: number
-  /** Лап в каждом ярусе. */
+  /** Лап в нижнем ярусе. */
   paws: number
   /** Высота голого ствола. */
   bare: number
   light: string
   dark: string
+  /** Изгибов у каждой лапы: у дальних деревьев хватает одного. */
+  bends: number
+  /** Ель для дальнего плана: лап меньше, зато они шире. */
+  far?: boolean
 }
 
-/** Ель: ярусы еловых лап, концы опущены и светлее середины. Снизу лапы тёмные. */
-function fir({ seed, height, radius, layers, paws, bare, light, dark }: Fir): BufferGeometry {
+/** Ель: ярусы лап с хвоей. Нижние длинные и провисают, верхние короткие и смотрят вверх. */
+function fir({ seed, height, radius, layers: rows, paws, bare, light, dark, bends, far = false }: Fir): BufferGeometry[] {
+  const layers = far ? Math.round(rows * 0.8) : rows
   const rand = mulberry32(seed)
-  const positions: number[] = []
-  const colors: number[] = []
-  const tip = new Color(light)
-  const deep = new Color(dark)
-  const under = new Color(dark).multiplyScalar(0.55)
-  const mix = new Color()
-  const face = (points: [Vector3, Color][]) => {
-    for (const [point, color] of points) {
-      positions.push(point.x, point.y, point.z)
-      colors.push(color.r, color.g, color.b)
+  const branches = new Branches()
+  const [bright, deep] = [new Color(light), new Color(dark)]
+  const rise = height - bare
+  for (let layer = 0; layer < layers; layer += 1) {
+    const t = layer / (layers - 1)
+    const wide = radius * ((1 - t) ** 0.85 * 0.86 + 0.14)
+    const count = Math.max(far ? 4 : 5, Math.round(paws * (far ? 0.64 : 1) * (1 - t * 0.4)))
+    const spin = rand() * 6
+    for (let i = 0; i < count; i += 1) {
+      const length = wide * (0.88 + rand() * 0.24)
+      const glow = 0.5 + t * 0.3 + rand() * 0.25
+      paw(branches, {
+        y: bare + rise * 0.93 * t ** 0.93 + (rand() - 0.5) * (rise / layers) * 0.5,
+        angle: spin + ((i + (rand() - 0.5) * 0.5) / count) * Math.PI * 2,
+        length,
+        width: Math.min(length * 1.15, radius * 0.92) * (far ? 1.34 : 1),
+        part: Math.min(1, 0.34 + (length / radius) * 0.7),
+        droop: 0.42 - t * 0.8,
+        low: deep.clone().multiplyScalar(0.85 + t * 0.4),
+        high: deep.clone().lerp(bright, Math.min(1, glow)),
+        bends: far ? 1 : bends,
+      })
     }
   }
-  const crown = height - bare
-  for (let layer = 0; layer < layers; layer += 1) {
-    const t = layer / layers
-    const wide = radius * (1 - t) ** 0.82 * (0.94 + rand() * 0.12)
-    const y = bare + crown * t ** 0.94
-    const tall = (crown / layers) * (layer === layers - 1 ? 1.25 : 1.9)
-    const top = new Vector3((rand() - 0.5) * 0.04, y + tall, (rand() - 0.5) * 0.04)
-    const core = new Vector3(0, y + tall * 0.24, 0)
-    const spin = rand() * 6
-    const rim = Array.from({ length: paws * 2 }, (_, i) => {
-      const angle = spin + ((i + (rand() - 0.5) * 0.3) / (paws * 2)) * Math.PI * 2
-      const out = wide * (i % 2 ? 0.68 : 0.94 + rand() * 0.14)
-      return new Vector3(Math.cos(angle) * out, y + (i % 2 ? tall * 0.2 : -tall * 0.05 - rand() * 0.05), Math.sin(angle) * out)
-    })
-    const heart = mix.copy(deep).lerp(tip, 0.12 + t * 0.25).clone()
-    rim.forEach((point, i) => {
-      const next = rim[(i + 1) % rim.length]
-      const glow = deep.clone().lerp(tip, 0.65 + rand() * 0.35)
-      const fold = deep.clone().lerp(tip, 0.2)
-      face([[top, heart], [next, i % 2 ? glow : fold], [point, i % 2 ? fold : glow]])
-      if (layer < layers - 1) face([[core, under], [point, under], [next, under]])
-    })
-  }
-  const crownShape = new BufferGeometry()
-  crownShape.setAttribute('position', new Float32BufferAttribute(positions, 3))
-  crownShape.setAttribute('color', new Float32BufferAttribute(colors, 3))
-  crownShape.computeVertexNormals()
-  return joined([limb([0, -0.25, 0], [0, bare + crown * 0.3, 0], radius * 0.17, radius * 0.1), crownShape])
+  const core = `#${deep.clone().multiplyScalar(0.8).getHexString()}`
+  return [
+    wood([0, -0.25, 0], [0, bare + rise * 0.98, 0], radius * 0.15, 0.012, BARK, far ? 5 : 9),
+    tinted(new ConeGeometry(radius * 0.17, rise * 0.86, far ? 5 : 14, 1, true).translate(0, bare + rise * 0.5, 0), core, core, Skin.bark),
+    branches.finish(),
+  ]
 }
 
 /** Стройная ель, раскидистая пихта и сосна с голым рыжим стволом. */
-export function pineShapes(): BufferGeometry[] {
-  const spruce = fir({ seed: 5, height: 3.35, radius: 0.88, layers: 7, paws: 7, bare: 0.36, light: '#5f8f4c', dark: '#234c30' })
-  const wide = fir({ seed: 9, height: 2.95, radius: 1.1, layers: 6, paws: 8, bare: 0.3, light: '#6f9447', dark: '#2c5230' })
-  const trunk: [string, string] = ['#b0713f', '#64432b']
-  const pine = joined([
-    limb([0, -0.25, 0], [0.08, 1.5, 0.03], 0.15, 0.11, trunk),
-    limb([0.08, 1.5, 0.03], [-0.04, 2.75, 0], 0.11, 0.05, trunk),
-    limb([0.06, 1.55, 0], [0.55, 1.95, 0.12], 0.05, 0.03, trunk, 4),
-    limb([0.03, 1.8, 0], [-0.5, 2.2, -0.16], 0.05, 0.03, trunk, 4),
-    dappled(tinted(lump(0.58, 2.05, 0.14, 0.46, 0.48, 61), '#6d9348', '#29502f'), 1),
-    dappled(tinted(lump(-0.5, 2.32, -0.16, 0.5, 0.48, 62), '#678d46', '#274c2d'), 2),
-    dappled(tinted(lump(0.08, 2.5, 0.34, 0.48, 0.46, 63), '#749a4b', '#2c5331'), 3),
-    dappled(tinted(lump(-0.02, 2.88, -0.04, 0.6, 0.5, 64), '#7ba14f', '#2f5733'), 4),
-  ])
-  return [spruce, wide, pine]
+export function pineShapes(far = false): BufferGeometry[] {
+  const branch = far ? plainWood : wood
+  const spruce = fir({ seed: 5, height: 3.5, radius: 0.94, layers: 12, paws: 10, bare: 0.3, light: '#6f9f55', dark: '#24502f', bends: 2, far })
+  const wide = fir({ seed: 9, height: 3.05, radius: 1.16, layers: 9, paws: 11, bare: 0.26, light: '#7fa653', dark: '#2d5632', bends: 2, far })
+  const trunk: Tones = ['#b98258', '#6e503b']
+  const puffs: Puff[] = [[0.6, 2.05, 0.14, 0.46, 0.5], [-0.52, 2.32, -0.16, 0.5, 0.5], [0.08, 2.5, 0.36, 0.46, 0.5], [-0.02, 2.9, -0.04, 0.58, 0.55], [0.12, 2.45, -0.42, 0.4, 0.5]]
+  const pine = [
+    branch([0, -0.25, 0], [0.08, 1.5, 0.03], 0.155, 0.11, trunk),
+    branch([0.08, 1.46, 0.03], [-0.04, 2.8, 0], 0.112, 0.04, trunk),
+    branch([0.06, 1.5, 0], [0.58, 1.98, 0.12], 0.05, 0.025, trunk, 6),
+    branch([0.03, 1.8, 0], [-0.52, 2.24, -0.16], 0.05, 0.025, trunk, 6),
+    branch([0.02, 2, 0], [0.1, 2.42, 0.34], 0.04, 0.02, trunk, 6),
+    branch([0.02, 1.95, 0], [0.12, 2.4, -0.4], 0.04, 0.02, trunk, 6),
+    // Обломанный сучок.
+    branch([0.05, 1.05, 0], [-0.2, 1.16, 0.1], 0.03, 0.012, trunk, 5),
+    ...crown({ puffs, kind: 'pine', light: '#8bb05a', dark: '#35633a', twig: 0.52, cover: 2.7, seed: 61, heart: 0.34, far }),
+  ]
+  return [spruce, wide, pine].map(joined)
 }
 
-/** Группа елей для дальнего леса: три-четыре дерева одной фигурой. */
+/** Группа елей для дальнего леса: четыре дерева одной фигурой. */
 export function clumpShapes(): BufferGeometry[] {
   const small = (seed: number, x: number, z: number, height: number) =>
-    fir({ seed, height, radius: height * 0.29, layers: 5, paws: 6, bare: 0.28, light: seed % 2 ? '#64904a' : '#5b8a4a', dark: '#264e30' }).translate(x, 0, z)
+    joined(fir({ seed, height, radius: height * 0.3, layers: 6, paws: 7, bare: 0.24, light: seed % 2 ? '#759c50' : '#699850', dark: '#275030', bends: 1 })).translate(x, 0, z)
   return [
-    joined([small(71, 0, 0, 3.5), small(72, 1.35, 0.7, 2.8), small(73, -1.15, 1.05, 2.5), small(74, 0.25, -1.4, 2.9)]),
-    joined([small(75, 0.5, 0.2, 3.2), small(76, -1.2, -0.35, 3), small(77, 0.1, 1.5, 2.3), small(78, 1.6, -0.95, 2.4)]),
+    joined([small(71, 0, 0, 3.6), small(72, 1.35, 0.7, 2.9), small(73, -1.15, 1.05, 2.6), small(74, 0.25, -1.4, 3)]),
+    joined([small(75, 0.5, 0.2, 3.3), small(76, -1.2, -0.35, 3.1), small(77, 0.1, 1.5, 2.4), small(78, 1.6, -0.95, 2.5)]),
   ]
 }
 
 /** Дуб с развилкой, берёза и яблоня с плодами. */
-export function broadleafShapes(): BufferGeometry[] {
-  const crown = (spots: [number, number, number, number, number][], light: string, dark: string, seed: number) =>
-    spots.map(([x, y, z, radius, squash], i) => dappled(tinted(lump(x, y, z, radius, squash, seed + i), light, dark), seed + i))
+export function broadleafShapes(far = false): BufferGeometry[] {
+  const branch = far ? plainWood : wood
+  const oak = [
+    branch([0, -0.2, 0], [0.04, 1.05, 0], 0.3, 0.17),
+    ...[0.4, 1.9, 3.3, 5].map((angle) => branch([Math.cos(angle) * 0.42, -0.14, Math.sin(angle) * 0.42], [Math.cos(angle) * 0.06, 0.5, Math.sin(angle) * 0.06], 0.11, 0.1, BARK, 6)),
+    branch([0.03, 0.9, 0], [0.7, 1.75, 0.18], 0.13, 0.05, BARK, 7),
+    branch([0.03, 0.9, 0], [-0.6, 1.8, 0.32], 0.13, 0.05, BARK, 7),
+    branch([0.03, 0.95, 0], [-0.04, 1.85, -0.5], 0.12, 0.05, BARK, 7),
+    branch([0.03, 0.95, 0], [0.06, 1.75, 0.6], 0.1, 0.05, BARK, 6),
+    ...crown({
+      puffs: [[0, 2.45, 0, 0.92, 0.82], [0.88, 1.96, 0.26, 0.66, 0.8], [-0.78, 2.04, 0.42, 0.66, 0.8], [-0.12, 2, -0.8, 0.68, 0.8], [0.16, 1.86, 0.86, 0.54, 0.76], [0.6, 2.05, -0.6, 0.46, 0.8]],
+      kind: 'broad', light: '#8fb04c', dark: '#335a2b', twig: 0.66, cover: 1.65, seed: 81, far,
+    }),
+  ]
 
-  const oak = joined([
-    limb([0, -0.2, 0], [0.04, 1, 0], 0.3, 0.17, BARK, 7),
-    limb([0.24, -0.12, 0.14], [0.03, 0.42, 0.02], 0.1, 0.07, BARK, 4),
-    limb([-0.25, -0.12, 0.08], [0, 0.42, 0], 0.1, 0.07, BARK, 4),
-    limb([0.03, 0.9, 0], [0.66, 1.7, 0.16], 0.13, 0.06),
-    limb([0.03, 0.9, 0], [-0.56, 1.75, 0.3], 0.13, 0.06),
-    limb([0.03, 0.95, 0], [-0.04, 1.8, -0.4], 0.12, 0.06),
-    ...crown([[0, 2.42, 0, 0.94, 0.82], [0.86, 1.95, 0.24, 0.68, 0.8], [-0.76, 2.02, 0.42, 0.68, 0.8], [-0.12, 1.98, -0.76, 0.7, 0.8], [0.14, 1.84, 0.82, 0.54, 0.76]], '#7c9c44', '#30562a', 81),
-  ])
-
-  const white: [string, string] = ['#f1ece0', '#cfc7b6']
-  const marks = [0.35, 0.7, 1.02, 1.3, 1.62].map((y, i) =>
-    tinted(new CylinderGeometry(0.105 - y * 0.018, 0.108 - y * 0.018, 0.05, 6, 1, true, i * 2.1, 2.4).translate(0.03 * y, y, 0), '#37322d'),
-  )
-  const birch = joined([
-    limb([0, -0.2, 0], [0.06, 2.3, 0], 0.105, 0.055, white),
-    limb([0.04, 1.35, 0], [0.42, 1.95, 0.1], 0.045, 0.025, white, 4),
-    limb([0.04, 1.5, 0], [-0.36, 2.1, -0.1], 0.045, 0.025, white, 4),
-    ...marks,
-    ...crown([[0.05, 2.85, 0, 0.6, 1.15], [0.42, 2.2, 0.14, 0.5, 0.98], [-0.38, 2.3, -0.12, 0.52, 1], [0.02, 1.98, -0.4, 0.4, 0.9]], '#9ab04c', '#4e712e', 91),
-  ])
+  const white: Tones = ['#f4efe4', '#d6cebd']
+  const birch = [
+    branch([0, -0.2, 0], [0.06, 2.6, 0], 0.105, 0.035, white),
+    branch([0.04, 1.35, 0], [0.44, 2, 0.12], 0.042, 0.018, white, 6),
+    branch([0.04, 1.5, 0], [-0.38, 2.15, -0.1], 0.042, 0.018, white, 6),
+    // Чёрные чёрточки на бересте.
+    ...[0.12, 0.35, 0.52, 0.7, 0.86, 1.02, 1.18, 1.3, 1.62].map((y, i) => tinted(new CylinderGeometry(0.104 - y * 0.026, 0.106 - y * 0.026, 0.018 + (i % 3) * 0.014, 9, 1, true, i * 2.1, 1.1 + (i % 2) * 1.1).translate(0.023 * y, y, 0), '#37322d', '#37322d', Skin.bark)),
+    ...crown({
+      puffs: [[0.05, 2.9, 0, 0.56, 1.2], [0.44, 2.24, 0.16, 0.46, 1.02], [-0.4, 2.34, -0.12, 0.48, 1.04], [0.02, 2, -0.42, 0.38, 0.95], [-0.04, 2.1, 0.42, 0.36, 0.95]],
+      kind: 'small', light: '#b3c558', dark: '#56792f', twig: 0.56, cover: 1.6, seed: 91, far,
+    }),
+  ]
 
   const rand = mulberry32(17)
-  const apples = Array.from({ length: 13 }, (_, i) => {
+  const apples = Array.from({ length: 18 }, (_, i) => {
     const angle = i * 2.4
-    const y = 1.45 + rand() * 0.85
-    const out = 0.98 - Math.abs(y - 1.75) * 0.42
-    return tinted(new OctahedronGeometry(0.085, 0).translate(Math.cos(angle) * out, y, Math.sin(angle) * out), '#d8402f', '#a32a22')
+    const y = 1.42 + rand() * 0.9
+    const out = 1.04 - Math.abs(y - 1.75) * 0.42
+    return tinted((far ? new OctahedronGeometry(0.072) : new IcosahedronGeometry(0.068, 1)).translate(Math.cos(angle) * out, y, Math.sin(angle) * out), '#e0452f', '#a3201c', Skin.dressed)
   })
-  const apple = joined([
-    limb([0, -0.2, 0], [-0.05, 0.85, 0.03], 0.19, 0.12, BARK, 6),
-    limb([-0.05, 0.8, 0.03], [0.4, 1.4, 0.1], 0.09, 0.05, BARK, 4),
-    limb([-0.05, 0.8, 0.03], [-0.45, 1.4, -0.08], 0.09, 0.05, BARK, 4),
-    ...crown([[0, 1.95, 0, 0.8, 0.8], [0.52, 1.68, 0.2, 0.56, 0.8], [-0.5, 1.7, -0.14, 0.58, 0.8], [0, 1.62, 0.5, 0.5, 0.76]], '#85a549', '#38602d', 101),
+  const apple = [
+    branch([0, -0.2, 0], [-0.05, 0.88, 0.03], 0.19, 0.12),
+    branch([-0.05, 0.78, 0.03], [0.44, 1.45, 0.12], 0.09, 0.04, BARK, 6),
+    branch([-0.05, 0.78, 0.03], [-0.48, 1.45, -0.1], 0.09, 0.04, BARK, 6),
+    branch([-0.05, 0.8, 0.03], [0, 1.45, 0.42], 0.08, 0.035, BARK, 6),
+    ...crown({
+      puffs: [[0, 1.97, 0, 0.78, 0.8], [0.54, 1.7, 0.22, 0.54, 0.8], [-0.52, 1.72, -0.14, 0.56, 0.8], [0, 1.64, 0.54, 0.48, 0.76], [0.1, 1.68, -0.52, 0.46, 0.78]],
+      kind: 'small', light: '#93b352', dark: '#3a652f', twig: 0.62, cover: 1.6, seed: 101, far,
+    }),
     ...apples,
+  ]
+  return [oak, birch, apple].map(joined)
+}
+
+/** Куст: несколько комов листвы у самой земли, местами ягоды. Издалека ягод не видно. */
+export function bushShape(far = false): BufferGeometry {
+  const rand = mulberry32(23)
+  const berries = Array.from({ length: far ? 0 : 12 }, (_, i) => {
+    const angle = i * 2.4
+    const y = 0.28 + rand() * 0.4
+    const out = 0.52 - y * 0.18
+    return tinted(new OctahedronGeometry(0.029, 1).translate(Math.cos(angle) * out, y, Math.sin(angle) * out), '#c8372f', '#8e1f22', Skin.dressed)
+  })
+  return joined([
+    ...crown({ puffs: [[0, 0.34, 0, 0.46, 0.84], [0.42, 0.25, 0.14, 0.33, 0.84], [-0.36, 0.25, 0.22, 0.32, 0.84], [0.04, 0.22, -0.36, 0.3, 0.84]], kind: 'small', light: '#86a64a', dark: '#345a2c', twig: 0.4, cover: 1.7, seed: 25, far }),
+    ...berries,
   ])
-  return [oak, birch, apple]
 }

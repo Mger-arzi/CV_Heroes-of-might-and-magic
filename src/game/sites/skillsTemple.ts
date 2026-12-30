@@ -19,7 +19,7 @@ export const skillsTemple = once((): CastlePlan => {
   const depth = 5
   const face = depth / 2
   mason.block([5, 0.3, 6.2], [0, 0, 0])
-  mason.place(0, 0, 0, () => mason.house({ width, depth, height: 2.9, rise: 2, walls: ['#d6cfc2', '#cdc5b6', '#dfd9cd', '#c4bbab'], rows: 7, columns: 8, stone: true }), 0.25)
+  mason.place(0, 0, 0, () => mason.house({ width, depth, height: 2.9, rise: 2, walls: ['#d6cfc2', '#cdc5b6', '#dfd9cd', '#c4bbab'], rows: 7, stone: true }), 0.25)
 
   // Боковые приделы ниже главного нефа.
   for (const x of [-1, 1]) {

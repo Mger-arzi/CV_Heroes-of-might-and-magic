@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import { Color, MeshBasicMaterial } from 'three'
-import { lanternMaterial, mat, windowMaterial } from '../materials.ts'
+import { goldMaterial, lanternMaterial, windowMaterial } from '../materials.ts'
 import { facetMaterial } from '../world/shapes.ts'
 import type { BuiltCastleConfig } from './builtCastles.ts'
 import { Banner } from './Banner.tsx'
@@ -8,7 +8,6 @@ import type { CastlePlan } from './masonry.ts'
 import { pennantMaterial, pennantShape } from './pennants.ts'
 import { Windows } from './Windows.tsx'
 
-const goldMaterial = mat('#e2b04a', 0.26, 0.9)
 /** Ярче белого, чтобы вокруг проёма появился ореол. */
 const radianceMaterial = new MeshBasicMaterial({ color: new Color(1.7, 1.55, 1.2) })
 

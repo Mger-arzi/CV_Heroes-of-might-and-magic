@@ -1,10 +1,10 @@
 import { placeHash, showHash } from '../app/route.ts'
 import { INTERACT_RADIUS, PLACES, SPAWN, type PlaceConfig } from '../config/worldConfig.ts'
 import { audio } from '../game/audio/AudioManager.ts'
+import { planRide } from '../game/hero/steering.ts'
 import { motion } from '../game/motion.ts'
 import { findRoute } from '../game/navigation/Pathfinding.ts'
 import { nearestRoadPoint } from '../game/navigation/RoadGraph.ts'
-import { smoothRoute } from '../game/navigation/smoothRoute.ts'
 import { canRide, castleById, useGameStore } from '../store/gameStore.ts'
 import type { Point, TimeMode, TimeOfDay } from '../types/game.ts'
 
@@ -51,12 +51,13 @@ export function commandMoveTo(x: number, z: number) {
     return
   }
 
-  const path = findRoute({ x: motion.x, z: motion.z }, { x: snapped.x, z: snapped.z })
-  if (path.length < 1) {
+  const destination = { x: snapped.x, z: snapped.z }
+  const path = planRide(destination)
+  if (!path) {
     audio.play('deny')
     return
   }
-  publishPath(smoothRoute(motion, path), { x: snapped.x, z: snapped.z })
+  publishPath(path, destination)
   audio.play('route')
 }
 
@@ -80,12 +81,12 @@ export function groundClick(event: { stopPropagation: () => void; point: Point }
 export function returnHome() {
   if (!canRide(useGameStore.getState())) return
   if (Math.hypot(motion.x - SPAWN.x, motion.z - SPAWN.z) < 0.5) return
-  const path = findRoute({ x: motion.x, z: motion.z }, SPAWN)
-  if (path.length < 1) {
+  const path = planRide(SPAWN)
+  if (!path) {
     placeHero(SPAWN)
     return
   }
-  publishPath(smoothRoute(motion, path), SPAWN)
+  publishPath(path, SPAWN)
   audio.play('route')
 }
 

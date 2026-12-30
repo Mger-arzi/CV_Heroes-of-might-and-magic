@@ -1,10 +1,12 @@
 import { useMemo } from 'react'
 import { FIELDS, LANDMARKS, PASTURE, ROAD_NODES } from '../../config/worldConfig.ts'
 import type { Point } from '../../types/game.ts'
+import { motion } from '../motion.ts'
+import { isWalkable } from '../navigation/RoadGraph.ts'
 import { surfaceY } from '../world/height.ts'
 import { getNature } from '../world/scatter.ts'
 import { Crowd, type Pose } from './Crowd.tsx'
-import { people, type Role } from './people.ts'
+import { person, type Role } from './people.ts'
 
 const SCALE = 0.95
 const SPEED = 1.35
@@ -45,6 +47,9 @@ const WALKING: Walking[] = [
 interface Person {
   role: Role
   pose: Pose
+  /** Где человек был бы, если бы ему не пришлось уступать дорогу, и на сколько он отступил. */
+  home: Point
+  aside: Point
   /** Следующая точка маршрута и пауза на ней. У стоящих маршрута нет. */
   walk: { route: Point[]; index: number; pause: number } | null
 }
@@ -53,31 +58,35 @@ interface Person {
 export function Characters() {
   const crowds = useMemo(() => {
     const everyone = residents()
-    return [...new Set(everyone.map((person) => person.role))].map((role) => {
-      const members = everyone.filter((person) => person.role === role)
-      return { role, members, poses: members.map((person) => person.pose) }
+    return [...new Set(everyone.map((member) => member.role))].map((role) => {
+      const members = everyone.filter((member) => member.role === role)
+      return { role, members, poses: members.map(({ pose }) => pose), close: () => person(role, true) }
     })
   }, [])
   return (
     <group>
-      {crowds.map(({ role, members, poses }) => (
-        <Crowd key={role} shape={people()[role]} poses={poses} move={(pose, index, delta, time) => step(members[index], pose, index, delta, time)} />
+      {crowds.map(({ role, members, poses, close }) => (
+        <Crowd key={role} shape={person(role)} close={close} poses={poses} move={(pose, index, delta, time) => step(members[index], pose, index, delta, time)} />
       ))}
     </group>
   )
 }
 
-function step({ role, walk }: Person, pose: Pose, index: number, delta: number, time: number) {
+function step(person: Person, pose: Pose, index: number, delta: number, time: number) {
+  const { role, walk, home } = person
+  const stepped = makeWay(person, delta)
   if (!walk) {
     const work = role === 'reaper'
-    pose.phase = time * (work ? 2.6 : 1.1) + index * 1.7
-    pose.stride = work ? 1 : 0.07
+    const hurry = delta > 0 ? Math.min(1, stepped / delta / 1.2) : 0
+    pose.phase = stepped > 0.002 ? pose.phase + (stepped / CYCLE) * Math.PI * 2 : time * (work ? 2.6 : 1.1) + index * 1.7
+    pose.stride = Math.max(work ? 1 : 0.07, hurry)
     pose.bow = work ? 0.32 : Math.sin(time * 0.5 + index * 2) * 0.07
+    place(person)
     return
   }
   const target = walk.route[walk.index]
-  const dx = target.x - pose.x
-  const dz = target.z - pose.z
+  const dx = target.x - home.x
+  const dz = target.z - home.z
   const distance = Math.hypot(dx, dz)
   walk.pause = Math.max(0, walk.pause - delta)
   const moving = walk.pause === 0
@@ -86,25 +95,56 @@ function step({ role, walk }: Person, pose: Pose, index: number, delta: number, 
     walk.pause = 0.7
   } else if (moving) {
     const way = Math.min(SPEED * delta, distance)
-    pose.x += (dx / distance) * way
-    pose.z += (dz / distance) * way
-    pose.phase += (way / CYCLE) * Math.PI * 2
+    home.x += (dx / distance) * way
+    home.z += (dz / distance) * way
+    pose.phase += (Math.max(way, stepped) / CYCLE) * Math.PI * 2
     const turn = Math.atan2(dx, dz) - pose.yaw
     pose.yaw += Math.atan2(Math.sin(turn), Math.cos(turn)) * (1 - Math.exp(-6 * delta))
   }
   pose.stride += ((moving ? 1 : 0) - pose.stride) * (1 - Math.exp(-9 * delta))
+  place(person)
+}
+
+function place({ pose, home, aside }: Person) {
+  pose.x = home.x + aside.x
+  pose.z = home.z + aside.z
   pose.y = surfaceY(pose.x, pose.z) + Math.abs(Math.cos(pose.phase)) * 0.035 * pose.stride
+}
+
+/** Сколько места нужно коню сбоку и за сколько до него люди начинают отходить. */
+const BERTH = 1.45
+const NOTICE = 7.5
+
+/** Человек на пути всадника отступает к обочине, а потом возвращается. Возвращает длину шага. */
+function makeWay({ home, aside }: Person, delta: number): number {
+  const dx = home.x - motion.x
+  const dz = home.z - motion.z
+  const [fx, fz] = [Math.sin(motion.yaw), -Math.cos(motion.yaw)]
+  const ahead = dx * fx + dz * fz
+  const across = dz * fx - dx * fz
+  const notice = motion.speed > 1 ? NOTICE : BERTH
+  let shift = 0
+  if (ahead > -2 && ahead < notice && Math.abs(across) < BERTH) shift = (across < 0 ? -1 : 1) * BERTH - across
+  // На мосту и у воды отойти можно только до края.
+  if (shift && isWalkable(home.x, home.z)) while (Math.abs(shift) > 0.1 && !isWalkable(home.x - fz * shift, home.z + fx * shift)) shift *= 0.8
+  const ease = 1 - Math.exp(-(shift ? 6 : 1.8) * delta)
+  const mx = (-fz * shift - aside.x) * ease
+  const mz = (fx * shift - aside.z) * ease
+  aside.x += mx
+  aside.z += mz
+  return Math.hypot(mx, mz)
 }
 
 function residents(): Person[] {
   const pose = (x: number, z: number, yaw: number): Pose => ({ x, y: surfaceY(x, z), z, yaw, scale: SCALE, phase: 0, stride: 0, bow: 0 })
-  const still = ({ role, x, z, face }: Standing): Person => ({ role, pose: pose(x, z, Math.atan2(face.x - x, face.z - z)), walk: null })
+  const still = ({ role, x, z, face }: Standing): Person => ({ role, pose: pose(x, z, Math.atan2(face.x - x, face.z - z)), home: { x, z }, aside: { x: 0, z: 0 }, walk: null })
   return [
     ...STANDING.map(still),
     ...getNature().figures.map(({ kind, x, z }) => still({ role: kind, x, z, face: CENTER })),
     ...WALKING.map(({ role, route, along }): Person => {
       const [from, to] = route
-      return { role, pose: pose(from.x + (to.x - from.x) * along, from.z + (to.z - from.z) * along, Math.atan2(to.x - from.x, to.z - from.z)), walk: { route, index: 1, pause: 0 } }
+      const home = { x: from.x + (to.x - from.x) * along, z: from.z + (to.z - from.z) * along }
+      return { role, pose: pose(home.x, home.z, Math.atan2(to.x - from.x, to.z - from.z)), home, aside: { x: 0, z: 0 }, walk: { route, index: 1, pause: 0 } }
     }),
   ]
 }

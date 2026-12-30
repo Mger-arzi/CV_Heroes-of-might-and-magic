@@ -1,4 +1,6 @@
 import { HOUSES, LANDMARKS, MAP_SCALE, PLACES, SPAWN } from '../src/config/worldConfig.ts'
+import { CRUISE_SPEED, followRoute, planRide } from '../src/game/hero/steering.ts'
+import { motion } from '../src/game/motion.ts'
 import { isWalkable, distanceToRoad } from '../src/game/navigation/RoadGraph.ts'
 import { findRoute } from '../src/game/navigation/Pathfinding.ts'
 import { smoothRoute } from '../src/game/navigation/smoothRoute.ts'
@@ -29,6 +31,38 @@ for (const castle of PLACES) {
       problems.push(`${castle.id} route point ${index} is blocked (${point.x.toFixed(1)}, ${point.z.toFixed(1)})`)
     }
   })
+}
+
+// Поездки между всеми местами: ход одинаковый на всём пути, конь не съезжает с дороги и встаёт точно в цели.
+const FRAME = 1 / 60
+const stops = [{ id: 'spawn', approach: SPAWN }, ...PLACES]
+for (const from of stops) {
+  for (const to of stops) {
+    if (from === to) continue
+    const name = `ride ${from.id} > ${to.id}`
+    Object.assign(motion, { x: from.approach.x, z: from.approach.z, yaw: 0, speed: 0, turn: 0, pathIndex: 0 })
+    const path = planRide(to.approach)
+    if (!path) {
+      problems.push(`${name} has no path`)
+      continue
+    }
+    motion.path = path
+    let full = false
+    let frames = 0
+    let done = false
+    while (!done && frames < 60 / FRAME) {
+      done = followRoute(FRAME)
+      frames += 1
+      const left = Math.hypot(motion.x - to.approach.x, motion.z - to.approach.z)
+      if (motion.speed > CRUISE_SPEED - 0.01) full = true
+      else if (full && left > 2) {
+        problems.push(`${name} slows down to ${motion.speed.toFixed(1)} at ${motion.x.toFixed(1)}, ${motion.z.toFixed(1)}`)
+        break
+      }
+    }
+    if (done && Math.hypot(motion.x - to.approach.x, motion.z - to.approach.z) > 0.1) problems.push(`${name} misses the goal`)
+    if (frames >= 60 / FRAME) problems.push(`${name} never ends`)
+  }
 }
 
 for (const item of LANDMARKS) {

@@ -3,6 +3,7 @@ import { LIGHT_GLSL, lightUniforms, mirrorUniforms } from '../lighting/sceneLigh
 import { FIELD_HALF, groundField } from './groundField.ts'
 import { createCobbles } from './groundTextures.ts'
 import { WATER_LEVEL } from './height.ts'
+import { MEADOW_GLSL, mistUniforms, paint } from './meadow.ts'
 
 export const cobbles = createCobbles()
 
@@ -12,37 +13,25 @@ export const groundUniforms = {
   ...mirrorUniforms,
   uField: { value: groundField() },
   uCobbles: { value: cobbles },
-  /** Утренний туман: стелется по низинам. */
-  uMist: { value: 0 },
-  uMistColor: { value: new Color('#dfe8e4') },
+  ...mistUniforms,
   uShallow: { value: new Color('#5aa3b8') },
   uDeep: { value: new Color('#164a9c') },
 }
 
 const HEAD = `
 ${LIGHT_GLSL}
+${MEADOW_GLSL}
 uniform sampler2D uField;
 uniform sampler2D uCobbles;
-uniform float uMist;
-uniform vec3 uMistColor;
 uniform vec3 uShallow;
 uniform vec3 uDeep;
 varying vec3 vWorld;
 varying float vUp;
-vec3 misty(vec3 color, vec2 p, float height) {
-  float veil = texture2D(uNoise, p * 0.009 + uTime * uWind * 0.12).r;
-  return mix(color, uMistColor, uMist * smoothstep(0.38, 0.7, veil) * smoothstep(3.0, 0.0, height));
-}
 vec4 fieldAt(vec2 p) { return texture2D(uField, p / ${(FIELD_HALF * 2).toFixed(1)} + 0.5); }
 uniform sampler2D uMirror;
 uniform mat4 uMirrorMatrix;
 uniform float uMirrorOn;
 `
-
-const paint = (hex: string) => {
-  const color = new Color(hex)
-  return `vec3(${color.r.toFixed(4)}, ${color.g.toFixed(4)}, ${color.b.toFixed(4)})`
-}
 
 function onWorld(material: MeshLambertMaterial | MeshStandardMaterial, key: string, color: string, normal: string, glow = '') {
   // Фонари — это готовая карта света, а не десятки источников: на скорость они не влияют.
@@ -70,20 +59,13 @@ export const groundMaterial = onWorld(
   `
   vec2 p = vWorld.xz;
   vec4 field = fieldAt(p);
-  float large = texture2D(uNoise, p * 0.0105).r;
-  float middle = texture2D(uNoise, p * 0.034).g;
-  float fine = texture2D(uNoise, p * 0.11).b;
+  vec4 grain = grainAt(p);
+  float middle = grain.y;
+  float fine = grain.z;
   float ragged = middle - 0.5;
 
-  vec3 ground = mix(${paint('#4b6b34')}, ${paint('#64863e')}, smoothstep(0.36, 0.56, large));
-  ground = mix(ground, ${paint('#8a9c4c')}, smoothstep(0.5, 0.72, large * 0.55 + middle * 0.45));
-  ground *= 0.8 + fine * 0.42;
-  // Травинки вблизи и волны ветра по лугу.
-  float blade = texture2D(uNoise, p * vec2(0.41, 0.33)).b;
-  ground *= 0.84 + blade * 0.32;
-  float gust = texture2D(uNoise, p * 0.016 + uTime * uWind * 1.5).g;
-  ground *= 1.0 + smoothstep(0.5, 0.68, gust) * 0.16;
-  float bump = fine * 0.045 + blade * 0.022;
+  vec3 ground = meadowAt(p, grain);
+  float bump = fine * 0.045 + grain.w * 0.022;
 
   float rocky = smoothstep(0.8, 0.66, vUp + ragged * 0.2);
   rocky = max(rocky, smoothstep(5.5, 7.5, vWorld.y + ragged * 5.0));

@@ -4,12 +4,14 @@ import { BufferGeometry, Float32BufferAttribute, MeshLambertMaterial, type Group
 import { RIVER } from '../../config/worldConfig.ts'
 import type { Point } from '../../types/game.ts'
 import { Crowd, type Pose } from '../characters/Crowd.tsx'
-import { people } from '../characters/people.ts'
+import { person } from '../characters/people.ts'
 import { lanternMaterial } from '../materials.ts'
 import { once, prefersCalm, smoothstep } from '../math.ts'
 import { boatShape } from './farmShapes.ts'
 import { WATER_LEVEL } from './height.ts'
 import { facetMaterial } from './shapes.ts'
+
+const closeBoatman = () => person('boatman', true)
 
 const SPEED = 0.75
 /** Лодка держится дальнего берега: у ближнего стоит мельничное колесо. */
@@ -39,20 +41,51 @@ function spotAt(way: number): Point {
   return { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t }
 }
 
-/** Два расходящихся уса на воде за кормой. */
+/** След на воде: два мягких уса от носа и бурун за кормой. Прозрачность лежит в вершинах, поэтому края тают. */
 function wakeShape(): BufferGeometry {
-  const geometry = new BufferGeometry()
   const points: number[] = []
-  for (const side of [-1, 1]) {
-    const [a, b, c] = [[side * 0.28, 0, 0.5], [side * 0.5, 0, 0.1], [side * 0.95, 0, -2.6]]
-    points.push(...(side > 0 ? [...a, ...b, ...c] : [...a, ...c, ...b]))
+  const colors: number[] = []
+  const strip = (rows: number, columns: number, spot: (u: number, v: number) => [number, number], strength: (u: number, v: number) => number) => {
+    const put = (u: number, v: number) => {
+      const [x, z] = spot(u, v)
+      points.push(x, 0, z)
+      colors.push(0.9, 0.97, 1, Math.max(0, strength(u, v)))
+    }
+    for (let row = 0; row < rows; row += 1) {
+      for (let column = 0; column < columns; column += 1) {
+        const [u, v, right, far] = [column / columns, row / rows, (column + 1) / columns, (row + 1) / rows]
+        put(u, v)
+        put(u, far)
+        put(right, v)
+        put(right, v)
+        put(u, far)
+        put(right, far)
+      }
+    }
   }
+  const soft = (u: number) => Math.max(0, Math.sin(u * Math.PI)) ** 1.4
+  // Обе полосы и бурун идут справа налево и от носа к корме: так треугольники смотрят вверх.
+  for (const side of [-1, 1]) {
+    strip(
+      26,
+      6,
+      (u, v) => {
+        const across = side > 0 ? u : 1 - u
+        return [side * (0.08 + v ** 0.8 * 1.15 + Math.sin(v * 26) * 0.03 * v - across * (0.1 + v * 0.34)), 1.25 - v * 4.4]
+      },
+      (u, v) => soft(u) * (1 - v) ** 1.3 * Math.min(1, v * 7) * (0.72 + Math.sin(v * 38 + u * 4) * 0.28),
+    )
+  }
+  strip(18, 6, (u, v) => [(0.5 - u) * (0.5 + v * 0.5), -1.12 - v * 2.6], (u, v) => soft(u) * (1 - v) ** 1.6 * (0.5 + Math.sin(v * 30 + Math.sin(u * 9) * 2) * 0.34))
+  const geometry = new BufferGeometry()
   geometry.setAttribute('position', new Float32BufferAttribute(points, 3))
-  geometry.setAttribute('normal', new Float32BufferAttribute(Array.from({ length: 6 }, () => [0, 1, 0]).flat(), 3))
+  geometry.setAttribute('normal', new Float32BufferAttribute(points.map((_, k) => (k % 3 === 1 ? 1 : 0)), 3))
+  geometry.setAttribute('color', new Float32BufferAttribute(colors, 4))
   return geometry
 }
 
-const wakeMaterial = new MeshLambertMaterial({ color: '#dff1f7', transparent: true, opacity: 0.3, depthWrite: false })
+const WAKE = 0.62
+const wakeMaterial = new MeshLambertMaterial({ vertexColors: true, transparent: true, opacity: WAKE, depthWrite: false })
 
 /** Лодочник возит груз между замком и мостом. */
 export function Boat() {
@@ -84,18 +117,19 @@ export function Boat() {
     const time = clock.elapsedTime
     group.position.set(here.x, WATER_LEVEL + 0.03 + Math.sin(time * 1.3) * 0.018, here.z)
     group.rotation.set(Math.sin(time * 1.1) * 0.012, state.yaw, Math.sin(time * 0.9) * 0.03)
-    wakeMaterial.opacity = 0.3 * (state.speed / SPEED)
+    wakeMaterial.opacity = WAKE * (state.speed / SPEED)
   })
 
   return (
     <group ref={boat}>
       <mesh geometry={boatShape()} material={facetMaterial} castShadow receiveShadow raycast={() => null} />
-      <mesh position={[0, 0.84, 1.58]} material={lanternMaterial} raycast={() => null}>
-        <boxGeometry args={[0.1, 0.15, 0.1]} />
+      <mesh position={[0, 0.82, 1.58]} material={lanternMaterial} raycast={() => null}>
+        <boxGeometry args={[0.086, 0.15, 0.086]} />
       </mesh>
       <mesh geometry={wake} material={wakeMaterial} position={[0, 0.02, 0]} raycast={() => null} />
       <Crowd
-        shape={people().boatman}
+        shape={person('boatman')}
+        close={closeBoatman}
         poses={crew}
         move={(pose, _, __, time) => {
           pose.phase = calm ? 0 : time * 1.4

@@ -1,5 +1,6 @@
 import { assetFiles } from '../../config/assets.ts'
 import { useGameStore } from '../../store/gameStore.ts'
+import { CRUISE_SPEED } from '../hero/steering.ts'
 
 type UiSound = 'click' | 'open' | 'close' | 'route' | 'arrive' | 'deny' | 'discover' | 'fanfare' | 'horn'
 
@@ -263,7 +264,7 @@ class AudioManager {
       return
     }
 
-    const rate = 0.72 + Math.min(1, speed / 7.2) * 0.6
+    const rate = 0.72 + Math.min(1, speed / CRUISE_SPEED) * 0.66
     try {
       clip.playbackRate = rate
     } catch {
